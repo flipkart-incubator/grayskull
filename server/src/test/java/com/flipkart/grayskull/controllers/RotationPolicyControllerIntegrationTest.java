@@ -1,0 +1,297 @@
+package com.flipkart.grayskull.controllers;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.flipkart.grayskull.BaseIntegrationTest;
+import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
+import com.flipkart.grayskull.models.dto.request.SecretDataPayload;
+import com.flipkart.grayskull.spi.models.AuditEntry;
+import com.flipkart.grayskull.spi.models.Secret;
+import com.flipkart.grayskull.spi.repositories.AuditEntryRepository;
+import com.flipkart.grayskull.spi.repositories.SecretRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.ResultActions;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import static com.flipkart.grayskull.controllers.GrayskullUserRequestPostProcessor.user;
+import static com.flipkart.grayskull.service.utils.SecretProviderConstants.PROVIDER_SELF;
+import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
+
+    private static final String URL = "/v1/rotation-policies";
+    private static final String SUPERADMIN = "admin";
+    private static final String PROJECT_ADMIN = "payments-admin";
+    private static final String PROJECT = "payments";
+
+    @Autowired
+    private AuditEntryRepository auditEntryRepository;
+
+    @Autowired
+    private SecretRepository secretRepository;
+
+    /**
+     * Each test uses its own secret type so that policies from other tests never collide or match.
+     */
+    private String secretType;
+
+    @BeforeEach
+    void setUp() {
+        secretType = "TYPE_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
+    @Test
+    void fullLifecycle_createUpdateFindDisableDestroy_withAuditTrail() throws Exception {
+        createGlobal(30);
+        String secretName = "db-" + secretType.toLowerCase();
+        createSecret(secretName, "PROD");
+
+        String policyId = id(create(PROJECT_ADMIN, projectPolicy(21, 3))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version", is(1)))
+                .andExpect(jsonPath("$.scope", is("PROJECT")))
+                .andExpect(jsonPath("$.secret_type", is(secretType)))
+                .andExpect(jsonPath("$.metadata.environment", is("PROD")))
+                .andExpect(jsonPath("$.project", is(PROJECT)))
+                .andExpect(jsonPath("$.secret_name", nullValue()))
+                .andExpect(jsonPath("$.state", is("ACTIVE")))
+                .andExpect(jsonPath("$.created_by", is(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.spec.schedule.max_lifetime_days", is(21)))
+                .andExpect(jsonPath("$.spec.schedule.rotate_before_days", nullValue()))
+                .andExpect(jsonPath("$.revoke.grace_days", is(3)))
+                .andExpect(jsonPath("$.notify.pre_notify_days", nullValue())));
+
+        mockMvc.perform(get(URL + "/{id}", policyId).with(user(PROJECT_ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.policy_id", is(policyId)));
+
+        Instant created = secretRepository.findByProjectIdAndName(PROJECT, secretName).map(Secret::getCreationTime).orElseThrow();
+
+        patch(PROJECT_ADMIN, policyId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 14, \"rotate_before_days\": null}}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version", is(2)))
+                .andExpect(jsonPath("$.spec.schedule.max_lifetime_days", is(14)))
+                .andExpect(jsonPath("$.revoke.grace_days", is(3)))
+                .andExpect(jsonPath("$.affected_secrets", hasSize(1)))
+                .andExpect(jsonPath("$.affected_secrets[0].name", is(secretName)))
+                .andExpect(jsonPath("$.affected_secrets[0].hard_expiry_at", is(created.plus(Duration.ofDays(14)).toString())));
+
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("metadata.environment", "PROD").with(user(PROJECT_ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].scope", containsInAnyOrder("GLOBAL", "PROJECT")));
+
+        mockMvc.perform(delete(URL + "/{id}", policyId).with(user(PROJECT_ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state", is("DISABLED")))
+                .andExpect(jsonPath("$.version", is(3)))
+                .andExpect(jsonPath("$.deleted_by", is(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.deleted_at", notNullValue()))
+                // falls back to the GLOBAL value once the PROJECT policy is disabled
+                .andExpect(jsonPath("$.affected_secrets[0].hard_expiry_at", is(created.plus(Duration.ofDays(30)).toString())));
+
+        mockMvc.perform(get(URL + "/{id}", policyId).with(user(PROJECT_ADMIN))).andExpect(status().isNotFound());
+        patch(PROJECT_ADMIN, policyId, "{\"revoke\": {\"grace_days\": 2}}").andExpect(status().isNotFound());
+        mockMvc.perform(delete(URL + "/{id}", policyId).with(user(PROJECT_ADMIN)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_STATE")));
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("state", "DISABLED").with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$[*].policy_id", contains(policyId)));
+
+        // a DISABLED policy still blocks a new one at the same scope
+        create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isConflict());
+
+        mockMvc.perform(delete(URL + "/{id}", policyId).param("destroy", "true").with(user(PROJECT_ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.policy_id", is(policyId)))
+                .andExpect(jsonPath("$.destroyed", is(true)));
+        mockMvc.perform(delete(URL + "/{id}", policyId).param("destroy", "true").with(user(PROJECT_ADMIN)))
+                .andExpect(status().isNotFound());
+        create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk());
+
+        List<AuditEntry> audits = auditEntryRepository.findByFilters(Optional.of(PROJECT), Optional.of(policyId),
+                        Optional.of("ROTATION_POLICY"), Optional.empty(), Optional.empty(), Optional.empty(), 0, 50)
+                .stream()
+                // the hard delete keeps the version of the soft delete, so order those two by action
+                .sorted(Comparator.comparing(AuditEntry::getResourceVersion)
+                        .thenComparing(audit -> "DESTROY_ROTATION_POLICY".equals(audit.getAction())))
+                .toList();
+        assertEquals(List.of("CREATE_ROTATION_POLICY", "UPDATE_ROTATION_POLICY", "DELETE_ROTATION_POLICY", "DESTROY_ROTATION_POLICY"),
+                audits.stream().map(AuditEntry::getAction).toList());
+        assertEquals(List.of(1, 2, 3, 3), audits.stream().map(AuditEntry::getResourceVersion).toList());
+        audits.forEach(audit -> assertEquals(PROJECT_ADMIN, audit.getUserId()));
+
+        JsonNode updateOld = objectMapper.readTree(audits.get(1).getMetadata().get("old"));
+        JsonNode updateNew = objectMapper.readTree(audits.get(1).getMetadata().get("new"));
+        assertEquals(21, updateOld.get("spec.schedule.max_lifetime_days").asInt());
+        assertEquals(14, updateNew.get("spec.schedule.max_lifetime_days").asInt());
+        assertEquals(2, updateNew.get("version").asInt());
+        assertEquals(2, updateNew.size(), "only the changed field and the version are recorded");
+
+        JsonNode deleteNew = objectMapper.readTree(audits.get(2).getMetadata().get("new"));
+        assertEquals("DISABLED", deleteNew.get("state").asText());
+        assertTrue(deleteNew.has("deleted_at"));
+    }
+
+    @Test
+    void create_projectAdmin_cannotWriteGlobalOrOtherProjects() throws Exception {
+        create(PROJECT_ADMIN, globalPolicy(30)).andExpect(status().isForbidden());
+        create(PROJECT_ADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "other",
+                 "spec": {"schedule": {"max_lifetime_days": 21}}}""".formatted(secretType))
+                .andExpect(status().isForbidden());
+        create("viewer", projectPolicy(21, 3)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void create_aboveGlobalLifetime_needsSuperadmin() throws Exception {
+        createGlobal(30);
+        create(PROJECT_ADMIN, projectPolicy(45, 3))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("OUT_OF_LIMIT")));
+        String policyId = id(create(SUPERADMIN, projectPolicy(45, 3)).andExpect(status().isOk()));
+
+        // the project admin may lower it, but not raise it again
+        patch(PROJECT_ADMIN, policyId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 40}}}").andExpect(status().isOk());
+        patch(PROJECT_ADMIN, policyId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 50}}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("OUT_OF_LIMIT")));
+    }
+
+    @Test
+    void create_invalidValues_returnInvalidValue() throws Exception {
+        createGlobal(30);
+        // rotate_before_days (7, inherited) must be less than max_lifetime_days
+        create(PROJECT_ADMIN, projectPolicy(7, 3)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code", is("INVALID_VALUE")));
+        create(PROJECT_ADMIN, projectPolicy(21, 0)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code", is("INVALID_VALUE")));
+        create(SUPERADMIN, "{\"scope\": \"TEAM\", \"secret_type\": \"%s\", \"metadata\": {\"environment\": \"PROD\"}}".formatted(secretType))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code", is("INVALID_VALUE")));
+        create(SUPERADMIN, "{\"scope\": \"GLOBAL\", \"secret_type\": \"%s\", \"metadata\": {\"environment\": \"NON_PROD\"}, \"spec\": {\"schedule\": {\"max_lifetime_days\": 30}}}".formatted(secretType))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code", is("INVALID_VALUE")));
+    }
+
+    @Test
+    void globalPolicies_cannotBeDeleted_andDuplicatesConflict() throws Exception {
+        String globalId = createGlobal(30);
+        create(SUPERADMIN, globalPolicy(30)).andExpect(status().isConflict());
+        mockMvc.perform(delete(URL + "/{id}", globalId).with(user(SUPERADMIN)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code", is("INVALID_STATE")));
+        mockMvc.perform(delete(URL + "/{id}", globalId).param("destroy", "true").with(user(SUPERADMIN)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code", is("INVALID_STATE")));
+        mockMvc.perform(get(URL + "/{id}", globalId).with(user(PROJECT_ADMIN))).andExpect(status().isForbidden());
+        patch(PROJECT_ADMIN, globalId, "{\"revoke\": {\"enabled\": true, \"grace_days\": 2}}").andExpect(status().isForbidden());
+
+        // GLOBAL changes are audited against the configured global project
+        patch(SUPERADMIN, globalId, "{\"revoke\": {\"enabled\": true, \"grace_days\": 5}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.affected_secrets").doesNotExist());
+        List<AuditEntry> audits = auditEntryRepository.findByFilters(Optional.of("global"), Optional.of(globalId),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 0, 10);
+        assertEquals(2, audits.size());
+    }
+
+    @Test
+    void secretPolicies_overrideOneSecret_andCannotOverlap() throws Exception {
+        createGlobal(30);
+        create(PROJECT_ADMIN, secretPolicy("[\"a\", \"b\"]")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.secret_name", contains("a", "b")));
+        create(PROJECT_ADMIN, secretPolicy("\"b\"")).andExpect(status().isConflict());
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("secret_name", "b").with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].scope", is("SECRET")));
+    }
+
+    @Test
+    void find_projectAdmin_seesGlobalAndOwnProjectsOnly() throws Exception {
+        createGlobal(30);
+        create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk());
+        create(SUPERADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "other",
+                 "spec": {"schedule": {"max_lifetime_days": 21}}}""".formatted(secretType)).andExpect(status().isOk());
+
+        mockMvc.perform(get(URL).param("secret_type", secretType).with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$[*].project", containsInAnyOrder(nullValue(), is(PROJECT))));
+        mockMvc.perform(get(URL).param("secret_type", secretType).with(user(SUPERADMIN)))
+                .andExpect(jsonPath("$", hasSize(3)));
+    }
+
+    @Test
+    void update_withStaleVersion_conflicts() throws Exception {
+        createGlobal(30);
+        String policyId = id(create(PROJECT_ADMIN, projectPolicy(21, 3)));
+        patch(PROJECT_ADMIN, policyId, "{\"version\": 5, \"revoke\": {\"grace_days\": 2}}").andExpect(status().isConflict());
+        patch(PROJECT_ADMIN, policyId, "{\"version\": 1, \"revoke\": {\"grace_days\": 2}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version", is(2)))
+                .andExpect(jsonPath("$.spec.schedule.max_lifetime_days", is(21)));
+    }
+
+    private String createGlobal(int maxLifetime) throws Exception {
+        return id(create(SUPERADMIN, globalPolicy(maxLifetime)).andExpect(status().isOk()));
+    }
+
+    private String globalPolicy(int maxLifetime) {
+        return """
+                {"scope": "GLOBAL", "secret_type": "%s", "metadata": {"environment": "PROD"},
+                 "spec": {"schedule": {"max_lifetime_days": %d, "rotate_before_days": 7}},
+                 "revoke": {"enabled": true, "grace_days": 7},
+                 "notify": {"pre_notify_days": 10, "upload_reminder": 5}}""".formatted(secretType, maxLifetime);
+    }
+
+    private String projectPolicy(int maxLifetime, int graceDays) {
+        return """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "%s",
+                 "secret_name": null,
+                 "spec": {"schedule": {"max_lifetime_days": %d, "rotate_before_days": null}},
+                 "revoke": {"enabled": null, "grace_days": %d},
+                 "notify": {"pre_notify_days": null, "upload_reminder": null}}""".formatted(secretType, PROJECT, maxLifetime, graceDays);
+    }
+
+    private String secretPolicy(String secretNameJson) {
+        return """
+                {"scope": "SECRET", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "%s",
+                 "secret_name": %s, "notify": {"pre_notify_days": 14}}""".formatted(secretType, PROJECT, secretNameJson);
+    }
+
+    private void createSecret(String name, String environment) throws Exception {
+        CreateSecretRequest request = new CreateSecretRequest();
+        request.setName(name);
+        request.setProvider(PROVIDER_SELF);
+        request.setProviderMeta(Map.of("type", secretType, "environment", environment));
+        request.setData(new SecretDataPayload("public", "private"));
+        mockMvc.perform(post("/v1/projects/{projectId}/secrets", PROJECT)
+                        .with(user(SUPERADMIN))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk());
+    }
+
+    private ResultActions create(String username, String body) throws Exception {
+        return mockMvc.perform(post(URL).with(user(username)).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions patch(String username, String policyId, String body) throws Exception {
+        return mockMvc.perform(patchRequest(policyId).with(user(username))
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder patchRequest(String policyId) {
+        return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(URL + "/{id}", policyId);
+    }
+
+    private String id(ResultActions result) throws Exception {
+        return objectMapper.readTree(result.andReturn().getResponse().getContentAsString()).get("policy_id").asText();
+    }
+}

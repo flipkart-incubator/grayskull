@@ -36,6 +36,13 @@ grayskull:
         actions:
           - "secrets.list"
           - "secrets.read.metadata"
+      - user: payments-admin
+        project: "payments"
+        actions:
+          - "policies.create"
+          - "policies.read"
+          - "policies.update"
+          - "policies.delete"
       - user: "service:automated-task"
         project: "*"
         actions:

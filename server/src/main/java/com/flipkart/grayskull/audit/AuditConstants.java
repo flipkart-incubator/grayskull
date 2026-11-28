@@ -42,5 +42,20 @@ public class AuditConstants {
      * Resource type for secret entities.
      */
     public static final String RESOURCE_TYPE_SECRET = "SECRET";
+
+    /**
+     * Resource type for rotation policies.
+     */
+    public static final String RESOURCE_TYPE_ROTATION_POLICY = "ROTATION_POLICY";
+
+    /**
+     * Metadata key for the previous values of a changed resource.
+     */
+    public static final String OLD_METADATA_KEY = "old";
+
+    /**
+     * Metadata key for the new values of a changed resource.
+     */
+    public static final String NEW_METADATA_KEY = "new";
     
 }
