@@ -35,7 +35,7 @@ public class RotationPolicyAuthorizer {
     }
 
     public boolean canAccess(PolicyScope scope, String project, String action) {
-        if (scope == PolicyScope.GLOBAL || project == null) {
+        if (scope == PolicyScope.GLOBAL) {
             return isSuperadmin(action);
         }
         return allowed(() -> grayskullSecurity.hasPermission(project, action)) || isSuperadmin(action);

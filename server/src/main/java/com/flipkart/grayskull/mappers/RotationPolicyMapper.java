@@ -10,6 +10,8 @@ import com.flipkart.grayskull.spi.models.rotation.PolicySpec;
 import com.flipkart.grayskull.spi.models.rotation.RevokeConfig;
 import com.flipkart.grayskull.spi.models.rotation.RotationPolicy;
 import org.mapstruct.AnnotateWith;
+import org.mapstruct.BeanMapping;
+import org.mapstruct.Builder;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingConstants;
@@ -21,14 +23,8 @@ public interface RotationPolicyMapper {
     /**
      * Always creates a new entity object, even if the argument already is one.
      */
+    @BeanMapping(builder = @Builder(disableBuilder = true))
     RotationPolicyEntity mapToEntity(RotationPolicy policy);
-
-    default RotationPolicyEntity toEntity(RotationPolicy policy) {
-        if (policy instanceof RotationPolicyEntity entity) {
-            return entity;
-        }
-        return mapToEntity(policy);
-    }
 
     @Mapping(target = "affectedSecrets", ignore = true)
     @Mapping(target = "affectedSecretsTruncated", ignore = true)

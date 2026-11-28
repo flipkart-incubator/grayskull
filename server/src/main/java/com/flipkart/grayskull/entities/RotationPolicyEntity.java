@@ -3,7 +3,6 @@ package com.flipkart.grayskull.entities;
 import com.flipkart.grayskull.spi.models.rotation.RotationPolicy;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.experimental.SuperBuilder;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.mapping.Document;
@@ -17,8 +16,10 @@ import org.springframework.data.mongodb.core.mapping.Document;
  * <p>
  * {@code version} is managed by the repository (version-guarded replace) and not by Spring Data's {@code @Version},
  * because it must start at 1 and also go up on soft delete.
+ * <p>
+ * It has no builder of its own: policies are built with {@link RotationPolicy#builder()} and mapped to this entity by
+ * {@link com.flipkart.grayskull.mappers.RotationPolicyMapper}.
  */
-@SuperBuilder(toBuilder = true)
 @NoArgsConstructor
 @Getter
 @Document(collection = "rotation_policy")

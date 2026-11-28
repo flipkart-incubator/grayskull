@@ -229,6 +229,11 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$[*].project", containsInAnyOrder(nullValue(), is(PROJECT))));
         mockMvc.perform(get(URL).param("secret_type", secretType).with(user(SUPERADMIN)))
                 .andExpect(jsonPath("$", hasSize(3)));
+        // "metadata." without a key is ignored; other metadata keys filter
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("metadata.", "x")
+                        .param("metadata.environment", "NON_PROD").with(user(SUPERADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
     }
 
     @Test

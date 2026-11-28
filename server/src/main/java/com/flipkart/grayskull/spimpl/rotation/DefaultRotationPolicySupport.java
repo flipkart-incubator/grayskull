@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Default {@link RotationPolicySupport}: any secret type and metadata are accepted, no GLOBAL policies are seeded, and
+ * Default {@link RotationPolicySupport}: any non-blank secret type and non-empty metadata are accepted, no GLOBAL policies are seeded, and
  * a secret's type and metadata are read from its provider metadata ({@code type} key for the type). Deployments
  * replace it with their own {@code @Primary} bean.
  */
@@ -22,7 +22,12 @@ public class DefaultRotationPolicySupport implements RotationPolicySupport {
 
     @Override
     public void validateKey(String secretType, Map<String, String> metadata) {
-        // accepts everything; the server already checks that both are present
+        if (secretType == null || secretType.isBlank()) {
+            throw new IllegalArgumentException("secret_type is required");
+        }
+        if (metadata == null || metadata.isEmpty()) {
+            throw new IllegalArgumentException("metadata is required");
+        }
     }
 
     @Override

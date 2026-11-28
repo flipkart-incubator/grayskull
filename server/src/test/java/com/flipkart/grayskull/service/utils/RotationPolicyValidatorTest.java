@@ -55,6 +55,33 @@ class RotationPolicyValidatorTest {
     }
 
     @Test
+    void validateKey_checksMetadataKeysAndValues() {
+        assertInvalidValue(() -> validator.validateKey(PolicyScope.GLOBAL, "DB", null, null, null));
+        assertInvalidValue(() -> validator.validateKey(PolicyScope.GLOBAL, "DB", Map.of(" ", "x"), null, null));
+        assertInvalidValue(() -> validator.validateKey(PolicyScope.GLOBAL, "DB", Map.of("$where", "x"), null, null));
+        assertInvalidValue(() -> validator.validateKey(PolicyScope.GLOBAL, "DB", Map.of("environment", " "), null, null));
+        assertInvalidValue(() -> validator.validateKey(PolicyScope.GLOBAL, "DB", PROD, null, List.of("db")));
+        assertInvalidValue(() -> validator.validateKey(PolicyScope.SECRET, "DB", PROD, " ", List.of("db")));
+        assertInvalidValue(() -> validator.validateKey(PolicyScope.SECRET, "DB", PROD, "payments", null));
+        assertInvalidValue(() -> validator.validateKey(PolicyScope.SECRET, "DB", PROD, "payments", List.of(" ")));
+    }
+
+    @Test
+    void parseState_acceptsKnownValues() {
+        assertEquals(com.flipkart.grayskull.spi.models.enums.PolicyState.DISABLED, validator.parseState("disabled"));
+        assertInvalidValue(() -> validator.parseState("GONE"));
+    }
+
+    @Test
+    void validateEffective_skipsChecksForUnsetValues() {
+        assertDoesNotThrow(() -> validator.validateEffective(effective(null, 7, null, null, null, null)));
+        assertDoesNotThrow(() -> validator.validateEffective(effective(30, null, null, null, null, null)));
+        assertDoesNotThrow(() -> validator.validateEffective(effective(null, null, null, null, 10, null)));
+        assertDoesNotThrow(() -> validator.validateEffective(effective(null, null, true, null, null, null)));
+        assertInvalidValue(() -> validator.validateEffective(effective(null, null, null, 0, null, null)));
+    }
+
+    @Test
     void validateKey_turnsSupportRejectionIntoInvalidValue() {
         doThrow(new IllegalArgumentException("unknown secret type")).when(support).validateKey(any(), anyMap());
 

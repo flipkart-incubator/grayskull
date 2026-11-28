@@ -44,7 +44,7 @@ public class RotationPolicyResolver {
      * @param candidates ACTIVE policies that may apply, e.g. from
      *                   {@link com.flipkart.grayskull.spi.repositories.RotationPolicyRepository#findActiveCandidates}
      */
-    public EffectiveRotationPolicy resolve(Collection<? extends RotationPolicy> candidates, String secretType,
+    public EffectiveRotationPolicy resolve(Collection<RotationPolicy> candidates, String secretType,
                                            String project, String secretName, Map<String, String> secretMetadata) {
         return merge(chain(candidates, secretType, project, secretName, secretMetadata));
     }
@@ -52,7 +52,7 @@ public class RotationPolicyResolver {
     /**
      * The policies that apply to one secret, nearest first: the best SECRET, PROJECT and GLOBAL match, where present.
      */
-    public List<RotationPolicy> chain(Collection<? extends RotationPolicy> candidates, String secretType,
+    public List<RotationPolicy> chain(Collection<RotationPolicy> candidates, String secretType,
                                       String project, String secretName, Map<String, String> secretMetadata) {
         List<RotationPolicy> chain = new ArrayList<>();
         bestMatch(candidates, PolicyScope.SECRET, secretType, project, secretName, secretMetadata).ifPresent(chain::add);
@@ -66,13 +66,12 @@ public class RotationPolicyResolver {
      * contradict it (a narrower GLOBAL such as {environment: PROD, tier: critical} counts for {environment: PROD}).
      * Built-in defaults are included unless a stored GLOBAL has the same metadata.
      */
-    public List<RotationPolicy> globalsOverlapping(Collection<? extends RotationPolicy> candidates, String secretType,
+    public List<RotationPolicy> globalsOverlapping(Collection<RotationPolicy> candidates, String secretType,
                                                    Map<String, String> metadata) {
         List<RotationPolicy> stored = candidates.stream()
                 .filter(p -> p.getScope() == PolicyScope.GLOBAL && Objects.equals(p.getSecretType(), secretType))
-                .filter(p -> p.getState() == null || p.getState() == PolicyState.ACTIVE)
+                .filter(p -> p.getState() != PolicyState.DISABLED)
                 .filter(p -> metadataOverlaps(p.getMetadata(), metadata))
-                .map(RotationPolicy.class::cast)
                 .toList();
         List<RotationPolicy> result = new ArrayList<>(stored);
         rotationPolicySupport.globalDefaults().stream()
@@ -87,7 +86,7 @@ public class RotationPolicyResolver {
      * The policies in the layers above the given policy, nearest first. For a SECRET policy that is the matching
      * PROJECT policy and then the GLOBAL one; for a PROJECT policy only the GLOBAL one; for GLOBAL nothing.
      */
-    public List<RotationPolicy> parentChain(Collection<? extends RotationPolicy> candidates, RotationPolicy policy) {
+    public List<RotationPolicy> parentChain(Collection<RotationPolicy> candidates, RotationPolicy policy) {
         List<RotationPolicy> chain = new ArrayList<>();
         if (policy.getScope() == PolicyScope.GLOBAL) {
             return chain;
@@ -103,7 +102,7 @@ public class RotationPolicyResolver {
     /**
      * The GLOBAL policy for a secret type and metadata: a stored one if any matches, otherwise a built-in default.
      */
-    public Optional<RotationPolicy> globalFor(Collection<? extends RotationPolicy> candidates, String secretType,
+    public Optional<RotationPolicy> globalFor(Collection<RotationPolicy> candidates, String secretType,
                                               Map<String, String> metadata) {
         return bestMatch(candidates, PolicyScope.GLOBAL, secretType, null, null, metadata)
                 .or(() -> bestMatch(rotationPolicySupport.globalDefaults(), PolicyScope.GLOBAL, secretType, null, null, metadata));
@@ -112,7 +111,7 @@ public class RotationPolicyResolver {
     /**
      * Merges policies field by field; for every field the first policy in the list that sets it wins.
      */
-    public EffectiveRotationPolicy merge(List<? extends RotationPolicy> chainNearestFirst) {
+    public EffectiveRotationPolicy merge(List<RotationPolicy> chainNearestFirst) {
         Map<String, String> sources = new LinkedHashMap<>();
         return new EffectiveRotationPolicy(
                 pick(chainNearestFirst, MAX_LIFETIME_DAYS, sources, p -> schedule(p).getMaxLifetimeDays()),
@@ -149,23 +148,22 @@ public class RotationPolicyResolver {
                 .allMatch(entry -> !b.containsKey(entry.getKey()) || Objects.equals(entry.getValue(), b.get(entry.getKey())));
     }
 
-    private Optional<RotationPolicy> bestMatch(Collection<? extends RotationPolicy> candidates, PolicyScope scope,
+    private Optional<RotationPolicy> bestMatch(Collection<RotationPolicy> candidates, PolicyScope scope,
                                                String secretType, String project, String secretName,
                                                Map<String, String> metadata) {
         return candidates.stream()
                 .filter(p -> p.getScope() == scope)
-                .filter(p -> p.getState() == null || p.getState() == PolicyState.ACTIVE)
+                .filter(p -> p.getState() != PolicyState.DISABLED)
                 .filter(p -> Objects.equals(p.getSecretType(), secretType))
                 .filter(p -> scope == PolicyScope.GLOBAL || Objects.equals(p.getProject(), project))
                 .filter(p -> scope != PolicyScope.SECRET
                         || (secretName != null && p.getSecretName() != null && p.getSecretName().contains(secretName)))
                 .filter(p -> metadataMatches(p.getMetadata(), metadata))
-                .map(RotationPolicy.class::cast)
-                .min(Comparator.<RotationPolicy>comparingInt(p -> p.getMetadata() == null ? 0 : -p.getMetadata().size())
-                        .thenComparing(p -> Objects.toString(p.getPolicyId(), "")));
+                .min(Comparator.<RotationPolicy>comparingInt(p -> -p.getMetadata().size())
+                        .thenComparing(RotationPolicy::getPolicyId));
     }
 
-    private static <T> T pick(List<? extends RotationPolicy> chain, String field, Map<String, String> sources,
+    private static <T> T pick(List<RotationPolicy> chain, String field, Map<String, String> sources,
                               Function<RotationPolicy, T> getter) {
         for (RotationPolicy policy : chain) {
             T value = getter.apply(policy);

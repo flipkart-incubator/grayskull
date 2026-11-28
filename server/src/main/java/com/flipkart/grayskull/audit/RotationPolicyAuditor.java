@@ -115,7 +115,7 @@ public class RotationPolicyAuditor {
                 .projectId(policy.getProject())
                 .resourceType(RESOURCE_TYPE_ROTATION_POLICY)
                 .resourceName(policy.getPolicyId())
-                .resourceVersion(policy.getVersion() == null ? null : policy.getVersion().intValue())
+                .resourceVersion(policy.getVersion().intValue())
                 .action(action.name())
                 .userId(currentUser())
                 .actorId(currentActor())

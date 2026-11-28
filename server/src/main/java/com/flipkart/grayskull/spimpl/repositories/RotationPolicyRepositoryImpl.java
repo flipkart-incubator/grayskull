@@ -99,8 +99,11 @@ public class RotationPolicyRepositoryImpl implements RotationPolicyRepository {
     }
 
     private RotationPolicyEntity toSortedEntity(RotationPolicy policy) {
-        RotationPolicyEntity entity = mapper.toEntity(policy);
-        return entity.getMetadata() == null ? entity : entity.toBuilder().metadata(new TreeMap<>(entity.getMetadata())).build();
+        RotationPolicyEntity entity = mapper.mapToEntity(policy);
+        if (entity.getMetadata() != null) {
+            entity.setMetadata(new TreeMap<>(entity.getMetadata()));
+        }
+        return entity;
     }
 
     private static void addIfNotNull(List<Criteria> criteria, String field, Object value) {

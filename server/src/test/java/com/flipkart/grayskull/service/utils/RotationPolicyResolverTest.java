@@ -139,6 +139,48 @@ class RotationPolicyResolverTest {
         assertEquals(List.of(critical, prodDefault), resolver.globalsOverlapping(List.of(critical, nonProd), DB, PROD));
     }
 
+    @Test
+    void globalsOverlapping_ignoresOtherScopesTypesAndDisabledPolicies() {
+        RotationPolicy prod = policy("g", PolicyScope.GLOBAL, null, null, PROD, 30, 7, true, 7, 10, 5);
+        RotationPolicy project = policy("p", PolicyScope.PROJECT, "payments", null, PROD, 10, null, null, null, null, null);
+        RotationPolicy otherType = policy("g-other", PolicyScope.GLOBAL, null, null, PROD, 5, 1, true, 7, 10, 5);
+        otherType.setSecretType("API_KEY");
+        RotationPolicy disabled = policy("g-off", PolicyScope.GLOBAL, null, null, PROD, 5, 1, true, 7, 10, 5);
+        disabled.setState(PolicyState.DISABLED);
+
+        assertEquals(List.of(prod), resolver.globalsOverlapping(List.of(prod, project, otherType, disabled), DB, PROD));
+    }
+
+    @Test
+    void metadataHelpers_handleMissingMaps() {
+        assertTrue(RotationPolicyResolver.metadataMatches(Map.of(), SECRET_META));
+        assertTrue(RotationPolicyResolver.metadataOverlaps(null, PROD));
+        assertTrue(RotationPolicyResolver.metadataOverlaps(PROD, null));
+    }
+
+    @Test
+    void secretPolicies_needTheSecretName() {
+        RotationPolicy named = policy("s", PolicyScope.SECRET, "payments", List.of("db"), PROD, 5, null, null, null, null, null);
+        RotationPolicy unnamed = policy("s2", PolicyScope.SECRET, "payments", null, PROD, 6, null, null, null, null, null);
+
+        assertNull(resolver.resolve(List.of(named, unnamed), DB, "payments", null, SECRET_META).maxLifetimeDays());
+        assertNull(resolver.resolve(List.of(named, unnamed), DB, "payments", "other", SECRET_META).maxLifetimeDays());
+        assertEquals(5, resolver.resolve(List.of(named, unnamed), DB, "payments", "db", SECRET_META).maxLifetimeDays());
+    }
+
+    @Test
+    void merge_treatsMissingGroupsAsUnset() {
+        RotationPolicy empty = RotationPolicy.builder().policyId("e").build();
+        RotationPolicy noSchedule = RotationPolicy.builder().policyId("n").spec(new PolicySpec()).build();
+        RotationPolicy full = policy("f", PolicyScope.GLOBAL, null, null, PROD, 30, 7, true, 7, 10, 5);
+
+        EffectiveRotationPolicy effective = resolver.merge(List.of(empty, noSchedule, full));
+
+        assertEquals(30, effective.maxLifetimeDays());
+        assertEquals(5, effective.uploadReminder());
+        assertEquals("f", effective.sources().get(MAX_LIFETIME_DAYS));
+    }
+
     static RotationPolicy policy(String id, PolicyScope scope, String project, List<String> secretNames,
                                  Map<String, String> metadata, Integer maxLifetime, Integer rotateBefore,
                                  Boolean revokeEnabled, Integer grace, Integer preNotify, Integer uploadReminder) {

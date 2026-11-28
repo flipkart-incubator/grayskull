@@ -54,42 +54,40 @@ public class RotationPolicyValidator {
             }
         });
         boolean hasSecretNames = secretNames != null && !secretNames.isEmpty();
-        switch (scope) {
-            case GLOBAL -> {
-                if (project != null) {
-                    throw invalidValue("project must be null for GLOBAL policies");
-                }
-                if (hasSecretNames) {
-                    throw invalidValue("secret_name must be null for GLOBAL policies");
-                }
+        if (scope == PolicyScope.GLOBAL) {
+            if (project != null) {
+                throw invalidValue("project must be null for GLOBAL policies");
             }
-            case PROJECT -> {
-                if (isBlank(project)) {
-                    throw invalidValue("project is required for PROJECT policies");
-                }
-                if (hasSecretNames) {
-                    throw invalidValue("secret_name must be null for PROJECT policies");
-                }
+            if (hasSecretNames) {
+                throw invalidValue("secret_name must be null for GLOBAL policies");
             }
-            case SECRET -> {
-                if (isBlank(project)) {
-                    throw invalidValue("project is required for SECRET policies");
-                }
-                if (!hasSecretNames) {
-                    throw invalidValue("secret_name is required for SECRET policies");
-                }
-                if (secretNames.stream().anyMatch(RotationPolicyValidator::isBlank)) {
-                    throw invalidValue("secret_name must not contain blank names");
-                }
-                if (new HashSet<>(secretNames).size() != secretNames.size()) {
-                    throw invalidValue("secret_name must not contain duplicates");
-                }
+        } else {
+            if (isBlank(project)) {
+                throw invalidValue("project is required for " + scope + " policies");
+            }
+            if (scope == PolicyScope.PROJECT && hasSecretNames) {
+                throw invalidValue("secret_name must be null for PROJECT policies");
+            }
+            if (scope == PolicyScope.SECRET) {
+                validateSecretNames(secretNames, hasSecretNames);
             }
         }
         try {
             rotationPolicySupport.validateKey(secretType, metadata);
         } catch (IllegalArgumentException e) {
             throw invalidValue(e.getMessage());
+        }
+    }
+
+    private static void validateSecretNames(List<String> secretNames, boolean hasSecretNames) {
+        if (!hasSecretNames) {
+            throw invalidValue("secret_name is required for SECRET policies");
+        }
+        if (secretNames.stream().anyMatch(RotationPolicyValidator::isBlank)) {
+            throw invalidValue("secret_name must not contain blank names");
+        }
+        if (new HashSet<>(secretNames).size() != secretNames.size()) {
+            throw invalidValue("secret_name must not contain duplicates");
         }
     }
 

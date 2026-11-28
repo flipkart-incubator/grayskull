@@ -3,7 +3,6 @@ package com.flipkart.grayskull.service.impl;
 import com.flipkart.grayskull.audit.AuditConstants;
 import com.flipkart.grayskull.audit.RotationPolicyAuditor;
 import com.flipkart.grayskull.authz.RotationPolicyAuthorizer;
-import com.flipkart.grayskull.entities.RotationPolicyEntity;
 import com.flipkart.grayskull.exception.AlreadyExistsException;
 import com.flipkart.grayskull.exception.ErrorCodeException;
 import com.flipkart.grayskull.exception.NotFoundException;
@@ -81,7 +80,7 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
         authorizer.check(scope, request.getProject(), RotationPolicyAuthorizer.CREATE);
 
         Instant now = now();
-        RotationPolicy policy = RotationPolicyEntity.builder()
+        RotationPolicy policy = RotationPolicy.builder()
                 .policyId(ID_PREFIX + UUID.randomUUID().toString().replace("-", ""))
                 .version(1L)
                 .scope(scope)
@@ -168,7 +167,7 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
                     + existing.getVersion() + ", not " + request.getVersion());
         }
 
-        RotationPolicy.RotationPolicyBuilder<?, ?> builder = rotationPolicyMapper.toEntity(existing).toBuilder()
+        RotationPolicy.RotationPolicyBuilder<?, ?> builder = existing.toBuilder()
                 .version(existing.getVersion() + 1)
                 .updatedAt(now())
                 .updatedBy(currentUser());
@@ -203,7 +202,7 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
         }
         Instant now = now();
         String user = currentUser();
-        RotationPolicy disabled = rotationPolicyMapper.toEntity(existing).toBuilder()
+        RotationPolicy disabled = existing.toBuilder()
                 .state(PolicyState.DISABLED)
                 .version(existing.getVersion() + 1)
                 .deletedAt(now)
@@ -258,7 +257,7 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
             return false;
         }
         Instant now = now();
-        RotationPolicy seed = rotationPolicyMapper.mapToEntity(policy).toBuilder()
+        RotationPolicy seed = policy.toBuilder()
                 .scope(PolicyScope.GLOBAL)
                 .version(1L)
                 .state(PolicyState.ACTIVE)
@@ -309,7 +308,7 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
                 validator.validateEffective(resolver.merge(chain));
             } catch (ErrorCodeException e) {
                 throw invalidValue("This change would make " + child.getScope() + " policy " + child.getPolicyId()
-                        + (child.getProject() == null ? "" : " of project " + child.getProject()) + " invalid: "
+                        + " of project " + child.getProject() + " invalid: "
                         + e.getReason());
             }
         }
