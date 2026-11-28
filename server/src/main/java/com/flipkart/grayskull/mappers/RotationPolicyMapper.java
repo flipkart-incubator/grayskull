@@ -31,6 +31,7 @@ public interface RotationPolicyMapper {
     }
 
     @Mapping(target = "affectedSecrets", ignore = true)
+    @Mapping(target = "affectedSecretsTruncated", ignore = true)
     RotationPolicyResponse toResponse(RotationPolicy policy);
 
     PolicySpec toSpec(PolicySpecDto dto);

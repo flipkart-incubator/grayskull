@@ -25,7 +25,7 @@ import java.util.Map;
 @JsonInclude(JsonInclude.Include.ALWAYS)
 @JsonPropertyOrder({"policy_id", "version", "created_at", "created_by", "updated_at", "updated_by", "scope",
         "secret_type", "metadata", "project", "secret_name", "state", "deleted_at", "deleted_by", "spec", "revoke",
-        "notify", "affected_secrets"})
+        "notify", "affected_secrets", "affected_secrets_truncated"})
 public class RotationPolicyResponse {
     private String policyId;
     private Long version;
@@ -49,4 +49,9 @@ public class RotationPolicyResponse {
     private NotifyConfigDto notify;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private List<AffectedSecret> affectedSecrets;
+    /**
+     * True when there were more affected secrets than the response lists.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean affectedSecretsTruncated;
 }

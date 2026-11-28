@@ -26,6 +26,7 @@ import static com.flipkart.grayskull.controllers.GrayskullUserRequestPostProcess
 import static com.flipkart.grayskull.service.utils.SecretProviderConstants.PROVIDER_SELF;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -165,9 +166,11 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
 
         // the project admin may lower it, but not raise it again
         patch(PROJECT_ADMIN, policyId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 40}}}").andExpect(status().isOk());
+        // raising above the GLOBAL value on update is superadmin only
         patch(PROJECT_ADMIN, policyId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 50}}}")
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code", is("OUT_OF_LIMIT")));
+                .andExpect(status().isForbidden());
+        patch(SUPERADMIN, policyId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 50}}}")
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -193,13 +196,14 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
         mockMvc.perform(get(URL + "/{id}", globalId).with(user(PROJECT_ADMIN))).andExpect(status().isForbidden());
         patch(PROJECT_ADMIN, globalId, "{\"revoke\": {\"enabled\": true, \"grace_days\": 2}}").andExpect(status().isForbidden());
 
-        // GLOBAL changes are audited against the configured global project
+        // GLOBAL policies belong to no project, so their audit entries have no projectId
         patch(SUPERADMIN, globalId, "{\"revoke\": {\"enabled\": true, \"grace_days\": 5}}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.affected_secrets").doesNotExist());
-        List<AuditEntry> audits = auditEntryRepository.findByFilters(Optional.of("global"), Optional.of(globalId),
-                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 0, 10);
+        List<AuditEntry> audits = auditEntryRepository.findByFilters(Optional.empty(), Optional.of(globalId),
+                Optional.of("ROTATION_POLICY"), Optional.empty(), Optional.empty(), Optional.empty(), 0, 10);
         assertEquals(2, audits.size());
+        audits.forEach(audit -> assertNull(audit.getProjectId()));
     }
 
     @Test
@@ -225,6 +229,172 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$[*].project", containsInAnyOrder(nullValue(), is(PROJECT))));
         mockMvc.perform(get(URL).param("secret_type", secretType).with(user(SUPERADMIN)))
                 .andExpect(jsonPath("$", hasSize(3)));
+    }
+
+    @Test
+    void find_withProject_returnsGlobalAndThatProject_forItsAdminOnly() throws Exception {
+        createGlobal(30);
+        create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk());
+        create(SUPERADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "other",
+                 "spec": {"schedule": {"max_lifetime_days": 21}}}""".formatted(secretType)).andExpect(status().isOk());
+
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("project", PROJECT).with(user(PROJECT_ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].scope", containsInAnyOrder("GLOBAL", "PROJECT")))
+                .andExpect(jsonPath("$[*].project", containsInAnyOrder(nullValue(), is(PROJECT))));
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("scope", "GLOBAL").param("project", PROJECT)
+                        .with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$[*].scope", contains("GLOBAL")));
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("project", "other").with(user(PROJECT_ADMIN)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void find_callerWithoutPoliciesRead_isForbidden() throws Exception {
+        createGlobal(30);
+        create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk());
+
+        mockMvc.perform(get(URL).param("secret_type", secretType).with(user("viewer")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("project", PROJECT).with(user("viewer")))
+                .andExpect(status().isForbidden());
+        // GLOBAL only and no project: nothing shows the caller is an admin
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("scope", "GLOBAL").with(user(PROJECT_ADMIN)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void disableParent_thatWouldBreakChild_isRejected() throws Exception {
+        createGlobal(30);
+        String projectId = id(create(PROJECT_ADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "%s",
+                 "notify": {"pre_notify_days": 14}}""".formatted(secretType, PROJECT)).andExpect(status().isOk()));
+        // valid while the PROJECT policy gives pre_notify_days 14
+        create(PROJECT_ADMIN, secretRotateBefore(12)).andExpect(status().isOk());
+
+        // disabling the PROJECT policy would drop pre_notify_days to the GLOBAL 10, which is not > 12
+        mockMvc.perform(delete(URL + "/{id}", projectId).with(user(PROJECT_ADMIN)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_VALUE")))
+                .andExpect(jsonPath("$.message", containsString("SECRET policy")));
+        mockMvc.perform(get(URL + "/{id}", projectId).with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.state", is("ACTIVE")))
+                .andExpect(jsonPath("$.version", is(1)));
+
+        // lowering it below the child's rotate_before_days is rejected the same way
+        patch(PROJECT_ADMIN, projectId, "{\"notify\": {\"pre_notify_days\": 11}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_VALUE")));
+    }
+
+    @Test
+    void changeGlobal_thatWouldBreakChild_isRejected() throws Exception {
+        String globalId = createGlobal(30);
+        create(SUPERADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "%s",
+                 "spec": {"schedule": {"rotate_before_days": 8}}}""".formatted(secretType, PROJECT)).andExpect(status().isOk());
+
+        // the PROJECT policy inherits max_lifetime_days; 8 would no longer be below it
+        patch(SUPERADMIN, globalId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 8, \"rotate_before_days\": 7}}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_VALUE")))
+                .andExpect(jsonPath("$.message", containsString("PROJECT policy")));
+        patch(SUPERADMIN, globalId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 20, \"rotate_before_days\": 7}}}")
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void createParent_thatWouldBreakChild_isRejected() throws Exception {
+        createGlobal(30);
+        // valid against GLOBAL: rotate_before 9 < pre_notify 10
+        create(PROJECT_ADMIN, secretRotateBefore(9)).andExpect(status().isOk());
+
+        create(PROJECT_ADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "%s",
+                 "notify": {"pre_notify_days": 9}}""".formatted(secretType, PROJECT))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_VALUE")));
+    }
+
+    private String secretRotateBefore(int rotateBefore) {
+        return """
+                {"scope": "SECRET", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "%s",
+                 "secret_name": ["db"], "spec": {"schedule": {"rotate_before_days": %d}}}""".formatted(secretType, PROJECT, rotateBefore);
+    }
+
+    @Test
+    void create_aboveNarrowerGlobal_isOutOfLimit() throws Exception {
+        createGlobal(30);
+        create(SUPERADMIN, """
+                {"scope": "GLOBAL", "secret_type": "%s", "metadata": {"environment": "PROD", "tier": "critical"},
+                 "spec": {"schedule": {"max_lifetime_days": 15, "rotate_before_days": 7}},
+                 "revoke": {"enabled": true, "grace_days": 7},
+                 "notify": {"pre_notify_days": 10, "upload_reminder": 5}}""".formatted(secretType)).andExpect(status().isOk());
+
+        // 20 is below the {environment: PROD} GLOBAL (30) but would also apply to critical secrets (15)
+        create(PROJECT_ADMIN, projectPolicy(20, 3))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("OUT_OF_LIMIT")))
+                .andExpect(jsonPath("$.message", containsString("15")));
+        create(PROJECT_ADMIN, projectPolicy(15, 3)).andExpect(status().isOk());
+    }
+
+    @Test
+    void affectedSecrets_onlyListSecretsThePolicyAppliesTo() throws Exception {
+        createGlobal(30);
+        String suffix = secretType.toLowerCase();
+        createSecret("plain-" + suffix, Map.of("type", secretType, "environment", "PROD"));
+        createSecret("critical-" + suffix, Map.of("type", secretType, "environment", "PROD", "tier", "critical"));
+        createSecret("nonprod-" + suffix, Map.of("type", secretType, "environment", "NON_PROD"));
+        createSecret("othertype-" + suffix, Map.of("type", secretType + "_X", "environment", "PROD"));
+
+        String broadId = id(create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk()));
+        String narrowId = id(create(PROJECT_ADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD", "tier": "critical"},
+                 "project": "%s", "spec": {"schedule": {"max_lifetime_days": 14}}}""".formatted(secretType, PROJECT))
+                .andExpect(status().isOk()));
+
+        // the critical secret resolves to the narrower PROJECT policy, so only the plain one counts for the broad one
+        patch(PROJECT_ADMIN, broadId, "{\"revoke\": {\"grace_days\": 2}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.affected_secrets[*].name", contains("plain-" + suffix)))
+                .andExpect(jsonPath("$.affected_secrets_truncated").doesNotExist());
+        patch(PROJECT_ADMIN, narrowId, "{\"revoke\": {\"grace_days\": 2}}")
+                .andExpect(jsonPath("$.affected_secrets[*].name", contains("critical-" + suffix)));
+
+        // disabling the narrow one lists the secret it applied to, now expiring under the broad one (21 days)
+        Instant created = secretRepository.findByProjectIdAndName(PROJECT, "critical-" + suffix)
+                .map(Secret::getCreationTime).orElseThrow();
+        mockMvc.perform(delete(URL + "/{id}", narrowId).with(user(PROJECT_ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.affected_secrets[*].name", contains("critical-" + suffix)))
+                .andExpect(jsonPath("$.affected_secrets[0].hard_expiry_at", is(created.plus(Duration.ofDays(21)).toString())));
+    }
+
+    @Test
+    void effectivePolicy_showsMergedValuesAndSources() throws Exception {
+        String globalId = createGlobal(30);
+        String projectId = id(create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk()));
+        String secretName = "eff-" + secretType.toLowerCase();
+        createSecret(secretName, "PROD");
+        String url = "/v1/projects/{projectId}/secrets/{secretName}/rotation-policy";
+
+        mockMvc.perform(get(url, PROJECT, secretName).with(user(SUPERADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.max_lifetime_days", is(21)))
+                .andExpect(jsonPath("$.rotate_before_days", is(7)))
+                .andExpect(jsonPath("$.revoke_enabled", is(true)))
+                .andExpect(jsonPath("$.grace_days", is(3)))
+                .andExpect(jsonPath("$.pre_notify_days", is(10)))
+                .andExpect(jsonPath("$.upload_reminder", is(5)))
+                .andExpect(jsonPath("$.sources['spec.schedule.max_lifetime_days']", is(projectId)))
+                .andExpect(jsonPath("$.sources['spec.schedule.rotate_before_days']", is(globalId)))
+                .andExpect(jsonPath("$.sources['revoke.grace_days']", is(projectId)));
+
+        // needs secrets.read.metadata on the secret, which the policy-only admin does not have
+        mockMvc.perform(get(url, PROJECT, secretName).with(user(PROJECT_ADMIN))).andExpect(status().isForbidden());
+        mockMvc.perform(get(url, PROJECT, "missing-" + secretName).with(user(SUPERADMIN))).andExpect(status().isNotFound());
     }
 
     @Test
@@ -266,10 +436,14 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
     }
 
     private void createSecret(String name, String environment) throws Exception {
+        createSecret(name, Map.of("type", secretType, "environment", environment));
+    }
+
+    private void createSecret(String name, Map<String, Object> providerMeta) throws Exception {
         CreateSecretRequest request = new CreateSecretRequest();
         request.setName(name);
         request.setProvider(PROVIDER_SELF);
-        request.setProviderMeta(Map.of("type", secretType, "environment", environment));
+        request.setProviderMeta(providerMeta);
         request.setData(new SecretDataPayload("public", "private"));
         mockMvc.perform(post("/v1/projects/{projectId}/secrets", PROJECT)
                         .with(user(SUPERADMIN))

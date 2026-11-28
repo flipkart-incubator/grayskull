@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
-import com.flipkart.grayskull.configuration.properties.RotationPolicyProperties;
 import com.flipkart.grayskull.mappers.RotationPolicyMapper;
 import com.flipkart.grayskull.spi.authn.GrayskullAuthentication;
 import com.flipkart.grayskull.spi.models.AuditEntry;
@@ -38,18 +37,18 @@ import static com.flipkart.grayskull.audit.AuditConstants.*;
 @RequiredArgsConstructor
 public class RotationPolicyAuditor {
 
-    private static final Set<String> IGNORED_IN_DIFF = Set.of("version", "updated_at", "updated_by", "affected_secrets");
+    private static final Set<String> IGNORED_IN_DIFF = Set.of("version", "updated_at", "updated_by", "affected_secrets", "affected_secrets_truncated");
 
     private final AuditEntryRepository auditEntryRepository;
     private final RequestUtils requestUtils;
     private final RotationPolicyMapper rotationPolicyMapper;
-    private final RotationPolicyProperties properties;
     private final ObjectMapper objectMapper;
 
     public void created(RotationPolicy policy) {
         Map<String, Object> newValues = objectMapper.convertValue(rotationPolicyMapper.toResponse(policy),
                 objectMapper.getTypeFactory().constructMapType(LinkedHashMap.class, String.class, Object.class));
         newValues.remove("affected_secrets");
+        newValues.remove("affected_secrets_truncated");
         save(policy, AuditAction.CREATE_ROTATION_POLICY, null, newValues);
     }
 
@@ -112,7 +111,8 @@ public class RotationPolicyAuditor {
             throw new IllegalArgumentException("Failed to serialize audit metadata", e);
         }
         AuditEntry entry = AuditEntry.builder()
-                .projectId(policy.getProject() != null ? policy.getProject() : properties.getGlobalProjectId())
+                // GLOBAL policies belong to no project, so their entries have no projectId
+                .projectId(policy.getProject())
                 .resourceType(RESOURCE_TYPE_ROTATION_POLICY)
                 .resourceName(policy.getPolicyId())
                 .resourceVersion(policy.getVersion() == null ? null : policy.getVersion().intValue())

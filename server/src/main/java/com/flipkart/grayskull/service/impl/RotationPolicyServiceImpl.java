@@ -5,6 +5,7 @@ import com.flipkart.grayskull.audit.RotationPolicyAuditor;
 import com.flipkart.grayskull.authz.RotationPolicyAuthorizer;
 import com.flipkart.grayskull.entities.RotationPolicyEntity;
 import com.flipkart.grayskull.exception.AlreadyExistsException;
+import com.flipkart.grayskull.exception.ErrorCodeException;
 import com.flipkart.grayskull.exception.NotFoundException;
 import com.flipkart.grayskull.mappers.RotationPolicyMapper;
 import com.flipkart.grayskull.models.dto.rotation.AffectedSecret;
@@ -32,6 +33,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -50,6 +52,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 import static com.flipkart.grayskull.exception.ErrorCodeException.invalidState;
+import static com.flipkart.grayskull.exception.ErrorCodeException.invalidValue;
 import static com.flipkart.grayskull.exception.ErrorCodeException.outOfLimit;
 
 @Service
@@ -58,6 +61,7 @@ import static com.flipkart.grayskull.exception.ErrorCodeException.outOfLimit;
 public class RotationPolicyServiceImpl implements RotationPolicyService {
 
     private static final String ID_PREFIX = "pol_";
+    static final int MAX_AFFECTED_SECRETS = 1000;
 
     private final RotationPolicyRepository rotationPolicyRepository;
     private final SecretRepository secretRepository;
@@ -95,6 +99,7 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
                 .build();
 
         validateValues(policy, null);
+        validateChildren(policy);
         RotationPolicy saved;
         try {
             saved = rotationPolicyRepository.insert(policy);
@@ -122,11 +127,29 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
         List<RotationPolicy> policies = rotationPolicyRepository.find(scopeFilter, secretType, metadata, project,
                 secretName, stateFilter);
 
-        boolean superadmin = authorizer.isSuperadmin(RotationPolicyAuthorizer.READ);
+        if (authorizer.isSuperadmin(RotationPolicyAuthorizer.READ)) {
+            return policies.stream().map(rotationPolicyMapper::toResponse).toList();
+        }
+        if (project != null) {
+            // admin of the requested project: its policies plus the GLOBAL ones
+            authorizer.check(PolicyScope.PROJECT, project, RotationPolicyAuthorizer.READ);
+            return policies.stream().map(rotationPolicyMapper::toResponse).toList();
+        }
+        // no project given: PROJECT/SECRET policies of the projects the caller administers, and the GLOBAL policies
+        // only if that shows the caller is an admin of at least one project
         Map<String, Boolean> projectAccess = new HashMap<>();
+        List<RotationPolicy> projectPolicies = policies.stream()
+                .filter(policy -> policy.getScope() != PolicyScope.GLOBAL)
+                .filter(policy -> projectAccess.computeIfAbsent(policy.getProject(), this::canReadProject))
+                .toList();
+        if (projectPolicies.isEmpty()) {
+            throw new AccessDeniedException("Not authorized to perform " + RotationPolicyAuthorizer.READ
+                    + " on any matching rotation policy; pass project=<your project> to list its policies and the "
+                    + "GLOBAL ones");
+        }
         return policies.stream()
-                .filter(policy -> superadmin || policy.getScope() == PolicyScope.GLOBAL
-                        || projectAccess.computeIfAbsent(policy.getProject(), this::canReadProject))
+                .filter(policy -> policy.getScope() == PolicyScope.GLOBAL
+                        || Boolean.TRUE.equals(projectAccess.get(policy.getProject())))
                 .map(rotationPolicyMapper::toResponse)
                 .toList();
     }
@@ -161,9 +184,10 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
         RotationPolicy updated = builder.build();
 
         validateValues(updated, existing);
+        validateChildren(updated);
         RotationPolicy saved = rotationPolicyRepository.replace(updated, existing.getVersion());
         auditor.updated(existing, saved);
-        return withAffectedSecrets(saved);
+        return withAffectedSecrets(saved, saved);
     }
 
     @Override
@@ -187,10 +211,11 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
                 .updatedAt(now)
                 .updatedBy(user)
                 .build();
+        validateChildren(disabled);
         RotationPolicy saved = rotationPolicyRepository.replace(disabled, existing.getVersion());
         auditor.disabled(existing, saved);
         log.info("Disabled rotation policy {}", policyId);
-        return withAffectedSecrets(saved);
+        return withAffectedSecrets(saved, existing);
     }
 
     @Override
@@ -212,6 +237,15 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
         return rotationPolicySupport.secretTypeOf(secret).map(secretType -> resolver.resolve(
                 rotationPolicyRepository.findActiveCandidates(secretType, secret.getProjectId()),
                 secretType, secret.getProjectId(), secret.getName(), rotationPolicySupport.metadataOf(secret)));
+    }
+
+    @Override
+    public EffectiveRotationPolicy getEffectivePolicy(String projectId, String secretName) {
+        Secret secret = secretRepository.findByProjectIdAndNameAndState(projectId, secretName, LifecycleState.ACTIVE)
+                .orElseThrow(() -> new NotFoundException("Secret not found: " + secretName));
+        return resolveForSecret(secret)
+                .orElseThrow(() -> new NotFoundException("Secret " + secretName + " has no secret type, so no rotation "
+                        + "policy applies to it"));
     }
 
     @Override
@@ -244,6 +278,53 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
      * Checks the values of a new or changed policy: their ranges, how they relate once inherited values are filled in,
      * and that max_lifetime_days is not raised above the GLOBAL value unless the caller is a superadmin.
      */
+    /**
+     * Checks that the change keeps every policy below it valid. Creating, updating or disabling a GLOBAL or PROJECT
+     * policy changes the values that lower policies inherit, so each ACTIVE lower policy that inherits from the
+     * changed policy's key is re-merged with the policies as they will be after the change and checked again.
+     *
+     * @param changed the policy as it will be stored; a DISABLED one no longer takes part in resolution
+     */
+    private void validateChildren(RotationPolicy changed) {
+        if (changed.getScope() == PolicyScope.SECRET) {
+            return;
+        }
+        List<RotationPolicy> stored = changed.getScope() == PolicyScope.GLOBAL
+                ? rotationPolicyRepository.find(null, changed.getSecretType(), null, null, null, PolicyState.ACTIVE)
+                : rotationPolicyRepository.findActiveCandidates(changed.getSecretType(), changed.getProject());
+        List<RotationPolicy> after = new ArrayList<>(stored.stream()
+                .filter(policy -> !Objects.equals(policy.getPolicyId(), changed.getPolicyId()))
+                .toList());
+        if (changed.getState() == PolicyState.ACTIVE) {
+            after.add(changed);
+        }
+        for (RotationPolicy child : after) {
+            if (!isBelow(child, changed)) {
+                continue;
+            }
+            List<RotationPolicy> chain = new ArrayList<>();
+            chain.add(child);
+            chain.addAll(resolver.parentChain(after, child));
+            try {
+                validator.validateEffective(resolver.merge(chain));
+            } catch (ErrorCodeException e) {
+                throw invalidValue("This change would make " + child.getScope() + " policy " + child.getPolicyId()
+                        + (child.getProject() == null ? "" : " of project " + child.getProject()) + " invalid: "
+                        + e.getReason());
+            }
+        }
+    }
+
+    /**
+     * Whether {@code child} is in a lower layer that can inherit from {@code parent}: a lower scope, the same project
+     * unless the parent is GLOBAL, and metadata that includes the parent's metadata.
+     */
+    private static boolean isBelow(RotationPolicy child, RotationPolicy parent) {
+        return child.getScope().ordinal() > parent.getScope().ordinal()
+                && (parent.getScope() == PolicyScope.GLOBAL || Objects.equals(child.getProject(), parent.getProject()))
+                && RotationPolicyResolver.metadataMatches(parent.getMetadata(), child.getMetadata());
+    }
+
     private void validateValues(RotationPolicy policy, RotationPolicy previous) {
         EffectiveRotationPolicy own = resolver.merge(List.of(policy));
         validator.validateFieldValues(policy, own);
@@ -259,27 +340,45 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
             return;
         }
         Integer previousMax = previous == null ? null : resolver.merge(List.of(previous)).maxLifetimeDays();
-        Integer globalMax = resolver.globalFor(candidates, policy.getSecretType(), policy.getMetadata())
+        // the strictest GLOBAL value among every GLOBAL policy whose secrets this policy can also cover
+        Integer globalMax = resolver.globalsOverlapping(candidates, policy.getSecretType(), policy.getMetadata()).stream()
                 .map(global -> resolver.merge(List.of(global)).maxLifetimeDays())
+                .filter(Objects::nonNull)
+                .min(Integer::compare)
                 .orElse(null);
         boolean raised = previousMax == null || own.maxLifetimeDays() > previousMax;
-        if (globalMax != null && own.maxLifetimeDays() > globalMax && raised
-                && !authorizer.isSuperadmin(previous == null ? RotationPolicyAuthorizer.CREATE : RotationPolicyAuthorizer.UPDATE)) {
-            throw outOfLimit("max_lifetime_days " + own.maxLifetimeDays() + " is above the GLOBAL value " + globalMax
-                    + "; this needs an AppSec exception (superadmin)");
+        if (globalMax == null || own.maxLifetimeDays() <= globalMax || !raised) {
+            return;
+        }
+        String message = "max_lifetime_days " + own.maxLifetimeDays() + " is above the GLOBAL value " + globalMax
+                + "; this needs an AppSec exception (superadmin)";
+        if (previous == null && !authorizer.isSuperadmin(RotationPolicyAuthorizer.CREATE)) {
+            // create: 400 OUT_OF_LIMIT, as listed in the create errors
+            throw outOfLimit(message);
+        }
+        if (previous != null && !authorizer.isSuperadmin(RotationPolicyAuthorizer.UPDATE)) {
+            // update: raising above the GLOBAL value is an authorization rule (superadmin only), so 403
+            throw new AccessDeniedException(message);
         }
     }
 
     /**
-     * Adds the secrets whose effective policy this PROJECT or SECRET policy touches, with their hard expiry under the
-     * policies as they are now stored. Not computed for GLOBAL policies, which can cover very many secrets.
+     * Adds the secrets this PROJECT or SECRET policy applies to, with their hard expiry under the policies as they are
+     * now stored. A secret counts only if {@code applied} is in the policies that resolve for it, so secrets that a more
+     * specific policy of the same scope takes over are left out. For a soft delete {@code applied} is the policy as it
+     * was before, and the expiry shows the fallback to the layer above.
+     * <p>
+     * Not computed for GLOBAL policies, which can cover very many secrets. Secrets are looked up by type and metadata
+     * in the database and capped at {@link #MAX_AFFECTED_SECRETS}; {@code affected_secrets_truncated} says when the
+     * cap was hit.
      */
-    private RotationPolicyResponse withAffectedSecrets(RotationPolicy policy) {
+    private RotationPolicyResponse withAffectedSecrets(RotationPolicy policy, RotationPolicy applied) {
         RotationPolicyResponse response = rotationPolicyMapper.toResponse(policy);
         if (policy.getScope() == PolicyScope.GLOBAL) {
             return response;
         }
         String project = policy.getProject();
+        String secretType = policy.getSecretType();
         List<Secret> secrets;
         if (policy.getScope() == PolicyScope.SECRET) {
             secrets = policy.getSecretName().stream()
@@ -287,21 +386,33 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
                     .flatMap(Optional::stream)
                     .toList();
         } else {
-            int count = (int) secretRepository.countByProjectIdAndState(project, LifecycleState.ACTIVE);
-            secrets = count == 0 ? List.of() : secretRepository.findByProjectIdAndState(project, LifecycleState.ACTIVE, 0, count);
+            secrets = secretRepository.findActiveByProviderMeta(project,
+                    rotationPolicySupport.providerMetaFilter(secretType, policy.getMetadata()), MAX_AFFECTED_SECRETS + 1);
         }
+        boolean truncated = secrets.size() > MAX_AFFECTED_SECRETS;
 
-        List<RotationPolicy> candidates = rotationPolicyRepository.findActiveCandidates(policy.getSecretType(), project);
+        List<RotationPolicy> candidates = rotationPolicyRepository.findActiveCandidates(secretType, project);
+        // candidates as they were with the applied policy ACTIVE, to tell which secrets it applied to
+        List<RotationPolicy> withApplied = new ArrayList<>(candidates.stream()
+                .filter(p -> !Objects.equals(p.getPolicyId(), applied.getPolicyId()))
+                .toList());
+        withApplied.add(applied);
+
         List<AffectedSecret> affected = secrets.stream()
-                .filter(secret -> rotationPolicySupport.secretTypeOf(secret).filter(policy.getSecretType()::equals).isPresent())
-                .filter(secret -> RotationPolicyResolver.metadataMatches(policy.getMetadata(), rotationPolicySupport.metadataOf(secret)))
-                .map(secret -> {
-                    EffectiveRotationPolicy effective = resolver.resolve(candidates, policy.getSecretType(), project,
-                            secret.getName(), rotationPolicySupport.metadataOf(secret));
-                    return new AffectedSecret(secret.getName(), hardExpiry(secret, effective));
+                .limit(MAX_AFFECTED_SECRETS)
+                .filter(secret -> rotationPolicySupport.secretTypeOf(secret).filter(secretType::equals).isPresent())
+                .filter(secret -> {
+                    Map<String, String> metadata = rotationPolicySupport.metadataOf(secret);
+                    return resolver.chain(withApplied, secretType, project, secret.getName(), metadata).stream()
+                            .anyMatch(p -> Objects.equals(p.getPolicyId(), applied.getPolicyId()));
                 })
+                .map(secret -> new AffectedSecret(secret.getName(), hardExpiry(secret, resolver.resolve(candidates,
+                        secretType, project, secret.getName(), rotationPolicySupport.metadataOf(secret)))))
                 .toList();
-        return response.toBuilder().affectedSecrets(affected).build();
+        return response.toBuilder()
+                .affectedSecrets(affected)
+                .affectedSecretsTruncated(truncated ? Boolean.TRUE : null)
+                .build();
     }
 
     /**

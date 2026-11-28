@@ -120,6 +120,25 @@ class RotationPolicyResolverTest {
         assertTrue(RotationPolicyResolver.metadataMatches(null, SECRET_META));
     }
 
+    @Test
+    void metadataOverlaps_whenSharedKeysAgree() {
+        assertTrue(RotationPolicyResolver.metadataOverlaps(PROD, Map.of("environment", "PROD", "tier", "critical")));
+        assertTrue(RotationPolicyResolver.metadataOverlaps(Map.of("tier", "critical"), PROD));
+        assertFalse(RotationPolicyResolver.metadataOverlaps(PROD, Map.of("environment", "NON_PROD")));
+    }
+
+    @Test
+    void globalsOverlapping_includesNarrowerGlobalsAndDefaultsWithoutStoredTwin() {
+        RotationPolicy prod = policy("g", PolicyScope.GLOBAL, null, null, PROD, 30, 7, true, 7, 10, 5);
+        RotationPolicy critical = policy("g-c", PolicyScope.GLOBAL, null, null, Map.of("environment", "PROD", "tier", "critical"), 15, 7, true, 7, 10, 5);
+        RotationPolicy nonProd = policy("g-np", PolicyScope.GLOBAL, null, null, Map.of("environment", "NON_PROD"), 60, 7, true, 7, 10, 5);
+        RotationPolicy prodDefault = policy("d", PolicyScope.GLOBAL, null, null, PROD, 30, 7, true, 7, 10, 5);
+        when(support.globalDefaults()).thenReturn(List.of(prodDefault));
+
+        assertEquals(List.of(prod, critical), resolver.globalsOverlapping(List.of(prod, critical, nonProd), DB, PROD));
+        assertEquals(List.of(critical, prodDefault), resolver.globalsOverlapping(List.of(critical, nonProd), DB, PROD));
+    }
+
     static RotationPolicy policy(String id, PolicyScope scope, String project, List<String> secretNames,
                                  Map<String, String> metadata, Integer maxLifetime, Integer rotateBefore,
                                  Boolean revokeEnabled, Integer grace, Integer preNotify, Integer uploadReminder) {

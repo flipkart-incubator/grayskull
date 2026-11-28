@@ -22,8 +22,12 @@ public interface RotationPolicyService {
     RotationPolicyResponse getPolicy(String policyId);
 
     /**
-     * Finds policies matching all given filters. {@code state} defaults to ACTIVE. Only policies the caller may read
-     * are returned.
+     * Finds policies matching all given filters. {@code state} defaults to ACTIVE. A {@code project} filter also
+     * returns the GLOBAL policies.
+     * <p>
+     * Authorization ({@code policies.read}): a superadmin sees everything. With a {@code project} filter the caller
+     * must be an admin of that project. Without one, the caller sees the PROJECT and SECRET policies of the projects
+     * they administer plus the GLOBAL policies, and gets 403 if no matching policy shows them to be an admin.
      */
     List<RotationPolicyResponse> findPolicies(String scope, String secretType, Map<String, String> metadata,
                                               String project, String secretName, String state);
@@ -45,6 +49,13 @@ public interface RotationPolicyService {
      * type of the secret is not known.
      */
     Optional<EffectiveRotationPolicy> resolveForSecret(Secret secret);
+
+    /**
+     * The policy values that apply to an ACTIVE secret, with the policy each value came from.
+     *
+     * @throws com.flipkart.grayskull.exception.NotFoundException if the secret does not exist or its type is unknown
+     */
+    EffectiveRotationPolicy getEffectivePolicy(String projectId, String secretName);
 
     /**
      * Inserts a GLOBAL policy if no policy exists with its key. Used to seed defaults at startup; no authorization.

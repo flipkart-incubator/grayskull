@@ -35,4 +35,10 @@ public interface RotationPolicySupport {
      * The metadata of an existing secret that policy metadata is matched against.
      */
     Map<String, String> metadataOf(Secret secret);
+
+    /**
+     * Provider metadata values a secret must have to be of the given type and match the given policy metadata. Used
+     * to look up the secrets a policy applies to in the database rather than in memory.
+     */
+    Map<String, String> providerMetaFilter(String secretType, Map<String, String> policyMetadata);
 }

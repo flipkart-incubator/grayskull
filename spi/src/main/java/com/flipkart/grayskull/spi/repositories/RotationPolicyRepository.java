@@ -26,6 +26,7 @@ public interface RotationPolicyRepository {
 
     /**
      * Finds policies matching all the non-null filters. {@code metadata} matches on each given key and value;
+     * {@code project} matches the policies of that project and all GLOBAL policies, which apply to every project;
      * {@code secretName} matches policies whose secret names contain it.
      */
     List<RotationPolicy> find(PolicyScope scope, String secretType, Map<String, String> metadata, String project,

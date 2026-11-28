@@ -46,11 +46,41 @@ public class RotationPolicyResolver {
      */
     public EffectiveRotationPolicy resolve(Collection<? extends RotationPolicy> candidates, String secretType,
                                            String project, String secretName, Map<String, String> secretMetadata) {
+        return merge(chain(candidates, secretType, project, secretName, secretMetadata));
+    }
+
+    /**
+     * The policies that apply to one secret, nearest first: the best SECRET, PROJECT and GLOBAL match, where present.
+     */
+    public List<RotationPolicy> chain(Collection<? extends RotationPolicy> candidates, String secretType,
+                                      String project, String secretName, Map<String, String> secretMetadata) {
         List<RotationPolicy> chain = new ArrayList<>();
         bestMatch(candidates, PolicyScope.SECRET, secretType, project, secretName, secretMetadata).ifPresent(chain::add);
         bestMatch(candidates, PolicyScope.PROJECT, secretType, project, null, secretMetadata).ifPresent(chain::add);
         globalFor(candidates, secretType, secretMetadata).ifPresent(chain::add);
-        return merge(chain);
+        return chain;
+    }
+
+    /**
+     * Every GLOBAL policy that can apply to some secret the given metadata also matches: those whose metadata does not
+     * contradict it (a narrower GLOBAL such as {environment: PROD, tier: critical} counts for {environment: PROD}).
+     * Built-in defaults are included unless a stored GLOBAL has the same metadata.
+     */
+    public List<RotationPolicy> globalsOverlapping(Collection<? extends RotationPolicy> candidates, String secretType,
+                                                   Map<String, String> metadata) {
+        List<RotationPolicy> stored = candidates.stream()
+                .filter(p -> p.getScope() == PolicyScope.GLOBAL && Objects.equals(p.getSecretType(), secretType))
+                .filter(p -> p.getState() == null || p.getState() == PolicyState.ACTIVE)
+                .filter(p -> metadataOverlaps(p.getMetadata(), metadata))
+                .map(RotationPolicy.class::cast)
+                .toList();
+        List<RotationPolicy> result = new ArrayList<>(stored);
+        rotationPolicySupport.globalDefaults().stream()
+                .filter(p -> Objects.equals(p.getSecretType(), secretType))
+                .filter(p -> metadataOverlaps(p.getMetadata(), metadata))
+                .filter(p -> stored.stream().noneMatch(s -> Objects.equals(s.getMetadata(), p.getMetadata())))
+                .forEach(result::add);
+        return result;
     }
 
     /**
@@ -106,6 +136,17 @@ public class RotationPolicyResolver {
         }
         return policyMetadata.entrySet().stream()
                 .allMatch(entry -> Objects.equals(entry.getValue(), secretMetadata.get(entry.getKey())));
+    }
+
+    /**
+     * Whether two metadata maps can both match one secret: every key they share has the same value.
+     */
+    public static boolean metadataOverlaps(Map<String, String> a, Map<String, String> b) {
+        if (a == null || b == null) {
+            return true;
+        }
+        return a.entrySet().stream()
+                .allMatch(entry -> !b.containsKey(entry.getKey()) || Objects.equals(entry.getValue(), b.get(entry.getKey())));
     }
 
     private Optional<RotationPolicy> bestMatch(Collection<? extends RotationPolicy> candidates, PolicyScope scope,

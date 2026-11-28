@@ -51,7 +51,10 @@ public class RotationPolicyRepositoryImpl implements RotationPolicyRepository {
         List<Criteria> criteria = new ArrayList<>();
         addIfNotNull(criteria, "scope", scope);
         addIfNotNull(criteria, "secretType", secretType);
-        addIfNotNull(criteria, "project", project);
+        if (project != null) {
+            // GLOBAL policies apply to every project, so a project filter also returns them
+            criteria.add(new Criteria().orOperator(where("project").is(project), where("scope").is(PolicyScope.GLOBAL)));
+        }
         addIfNotNull(criteria, "secretName", secretName);
         addIfNotNull(criteria, "state", state);
         if (metadata != null) {

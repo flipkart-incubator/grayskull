@@ -50,4 +50,14 @@ public class DefaultRotationPolicySupport implements RotationPolicySupport {
         }
         return metadata;
     }
+
+    @Override
+    public Map<String, String> providerMetaFilter(String secretType, Map<String, String> policyMetadata) {
+        Map<String, String> filter = new HashMap<>();
+        if (policyMetadata != null) {
+            filter.putAll(policyMetadata);
+        }
+        filter.put(SECRET_TYPE_KEY, secretType);
+        return filter;
+    }
 }
