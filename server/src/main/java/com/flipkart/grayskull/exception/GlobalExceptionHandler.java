@@ -82,7 +82,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ResponseEntity<ResponseTemplate<Void>> handleResponseStatusException(ResponseStatusException ex,
             WebRequest request) {
         String errorCode = "";
-        if (ex.getStatusCode() instanceof HttpStatus status) {
+        if (ex instanceof ErrorCodeException codedEx) {
+            errorCode = codedEx.getErrorCode();
+        } else if (ex.getStatusCode() instanceof HttpStatus status) {
             errorCode = status.name();
         } else {
             errorCode = String.valueOf(ex.getStatusCode().value());

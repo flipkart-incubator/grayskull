@@ -130,4 +130,14 @@ public class SecretRepositoryImpl implements SecretRepository {
         }
         return (S) mongoRepository.save((SecretEntity) entity);
     }
+
+    @Override
+    public List<Secret> findActiveByProviderMeta(String projectId, Map<String, String> providerMeta, int limit) {
+        Criteria criteria = Criteria.where("projectId").is(projectId).and("state").is(LifecycleState.ACTIVE);
+        providerMeta.forEach((key, value) -> criteria.and("providerMeta." + key).is(value));
+        Query query = new Query(criteria).limit(limit);
+        return mongoTemplate.find(query, SecretEntity.class).stream()
+                .map(Secret.class::cast)
+                .toList();
+    }
 }
