@@ -74,10 +74,6 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.revoke.grace_days", is(3)))
                 .andExpect(jsonPath("$.notify.pre_notify_days", nullValue())));
 
-        mockMvc.perform(get(URL + "/{id}", policyId).with(user(PROJECT_ADMIN)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.policy_id", is(policyId)));
-
         Instant created = secretRepository.findByProjectIdAndName(PROJECT, secretName).map(Secret::getCreationTime).orElseThrow();
 
         patch(PROJECT_ADMIN, policyId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 14, \"rotate_before_days\": null}}}")
@@ -102,7 +98,6 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                 // falls back to the GLOBAL value once the PROJECT policy is disabled
                 .andExpect(jsonPath("$.affected_secrets[0].hard_expiry_at", is(created.plus(Duration.ofDays(30)).toString())));
 
-        mockMvc.perform(get(URL + "/{id}", policyId).with(user(PROJECT_ADMIN))).andExpect(status().isNotFound());
         patch(PROJECT_ADMIN, policyId, "{\"revoke\": {\"grace_days\": 2}}").andExpect(status().isNotFound());
         mockMvc.perform(delete(URL + "/{id}", policyId).with(user(PROJECT_ADMIN)))
                 .andExpect(status().isBadRequest())
@@ -192,7 +187,6 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code", is("INVALID_STATE")));
         mockMvc.perform(delete(URL + "/{id}", globalId).param("destroy", "true").with(user(SUPERADMIN)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code", is("INVALID_STATE")));
-        mockMvc.perform(get(URL + "/{id}", globalId).with(user(PROJECT_ADMIN))).andExpect(status().isForbidden());
         patch(PROJECT_ADMIN, globalId, "{\"revoke\": {\"enabled\": true, \"grace_days\": 2}}").andExpect(status().isForbidden());
 
         // GLOBAL policies belong to no project, so their audit entries have no projectId
@@ -347,9 +341,11 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code", is("INVALID_VALUE")))
                 .andExpect(jsonPath("$.message", containsString("SECRET policy")));
-        mockMvc.perform(get(URL + "/{id}", projectId).with(user(PROJECT_ADMIN)))
-                .andExpect(jsonPath("$.state", is("ACTIVE")))
-                .andExpect(jsonPath("$.version", is(1)));
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("scope", "PROJECT").param("project", PROJECT)
+                        .with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.policies[0].policy_id", is(projectId)))
+                .andExpect(jsonPath("$.policies[0].state", is("ACTIVE")))
+                .andExpect(jsonPath("$.policies[0].version", is(1)));
 
         // lowering it below the child's rotate_before_days is rejected the same way
         patch(PROJECT_ADMIN, projectId, "{\"notify\": {\"pre_notify_days\": 11}}")

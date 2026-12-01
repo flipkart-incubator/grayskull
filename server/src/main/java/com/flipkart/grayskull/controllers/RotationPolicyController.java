@@ -36,13 +36,6 @@ public class RotationPolicyController {
         return ResponseEntity.ok(rotationPolicyService.createPolicy(request));
     }
 
-    @Operation(summary = "Reads an ACTIVE rotation policy.")
-    @GetMapping("/{policyId}")
-    public ResponseEntity<RotationPolicyResponse> getPolicy(
-            @PathVariable("policyId") @NotBlank @Size(max = 255) String policyId) {
-        return ResponseEntity.ok(rotationPolicyService.getPolicy(policyId));
-    }
-
     @Operation(summary = "Finds rotation policies. Only ACTIVE ones unless state=DISABLED. Metadata is filtered with "
             + "metadata.<key>=<value> parameters. Paged with offset and limit (max 100).")
     @GetMapping

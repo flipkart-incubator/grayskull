@@ -15,7 +15,6 @@ public interface RotationPolicyService {
 
     RotationPolicyResponse createPolicy(CreateRotationPolicyRequest request);
 
-    RotationPolicyResponse getPolicy(String policyId);
 
     /** Finds policies by the given filters, limited to what the caller may read. */
     ListRotationPoliciesResponse findPolicies(String scope, String secretType, Map<String, String> metadata,

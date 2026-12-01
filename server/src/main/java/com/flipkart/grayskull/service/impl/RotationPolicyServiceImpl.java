@@ -113,25 +113,16 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
     }
 
     @Override
-    public RotationPolicyResponse getPolicy(String policyId) {
-        RotationPolicy policy = findActive(policyId);
-        authorizer.check(policy.getScope(), policy.getProject(), RotationPolicyAuthorizer.READ);
-        return rotationPolicyMapper.toResponse(policy);
-    }
-
-    @Override
     public ListRotationPoliciesResponse findPolicies(String scope, String secretType, Map<String, String> metadata,
                                                      String project, String secretName, String state, int offset,
                                                      int limit) {
         PolicyScope scopeFilter = scope == null ? null : validator.parseScope(scope);
         PolicyState stateFilter = state == null ? PolicyState.ACTIVE : validator.parseState(state);
 
-        boolean superadmin = authorizer.isSuperadmin(RotationPolicyAuthorizer.READ);
-        if (superadmin || project != null) {
-            if (!superadmin) {
-                // admin of the requested project: its policies plus the GLOBAL ones
-                authorizer.check(PolicyScope.PROJECT, project, RotationPolicyAuthorizer.READ);
-            }
+        if (project != null) {
+            authorizer.check(PolicyScope.PROJECT, project, RotationPolicyAuthorizer.READ);
+        }
+        if (project != null || authorizer.isSuperadmin(RotationPolicyAuthorizer.READ)) {
             List<RotationPolicy> page = rotationPolicyRepository.find(scopeFilter, secretType, metadata, project,
                     secretName, stateFilter, offset, limit);
             long total = rotationPolicyRepository.count(scopeFilter, secretType, metadata, project, secretName,

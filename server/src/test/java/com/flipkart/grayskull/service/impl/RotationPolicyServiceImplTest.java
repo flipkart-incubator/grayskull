@@ -197,6 +197,18 @@ class RotationPolicyServiceImplTest {
     }
 
     @Test
+    void findPolicies_superadminWithProject_isStillCheckedOnTheProject() {
+        when(authorizer.isSuperadmin(RotationPolicyAuthorizer.READ)).thenReturn(true);
+        doThrow(new AccessDeniedException("no")).when(authorizer)
+                .check(PolicyScope.PROJECT, "fabc", RotationPolicyAuthorizer.READ);
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.findPolicies(null, TYPE, null, "fabc", null, null, 0, 10));
+        verify(repository, never()).find(any(), any(), any(), any(), any(), any(), anyInt(), anyInt());
+        verify(repository, never()).count(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void findPolicies_withProject_checksAccessBeforeQuerying() {
         doThrow(new AccessDeniedException("no")).when(authorizer)
                 .check(PolicyScope.PROJECT, "other", RotationPolicyAuthorizer.READ);
