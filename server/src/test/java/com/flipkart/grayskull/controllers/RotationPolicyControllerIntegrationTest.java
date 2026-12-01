@@ -537,6 +537,182 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.spec.schedule.max_lifetime_days", is(21)));
     }
 
+    @Test
+    void create_invalidKeys_returnInvalidValue() throws Exception {
+        String prod = "{\"environment\": \"PROD\"}";
+        List<String> bodies = List.of(
+                // secret_type and metadata are required
+                "{\"scope\": \"PROJECT\", \"metadata\": %s, \"project\": \"%s\"}".formatted(prod, PROJECT),
+                "{\"scope\": \"PROJECT\", \"secret_type\": \"%s\", \"project\": \"%s\"}".formatted(secretType, PROJECT),
+                "{\"scope\": \"PROJECT\", \"secret_type\": \"%s\", \"metadata\": {}, \"project\": \"%s\"}".formatted(secretType, PROJECT),
+                // metadata keys may not hold '.' or start with '$', and values may not be blank
+                "{\"scope\": \"PROJECT\", \"secret_type\": \"%s\", \"metadata\": {\"a.b\": \"x\"}, \"project\": \"%s\"}".formatted(secretType, PROJECT),
+                "{\"scope\": \"PROJECT\", \"secret_type\": \"%s\", \"metadata\": {\"$where\": \"x\"}, \"project\": \"%s\"}".formatted(secretType, PROJECT),
+                "{\"scope\": \"PROJECT\", \"secret_type\": \"%s\", \"metadata\": {\"environment\": \" \"}, \"project\": \"%s\"}".formatted(secretType, PROJECT),
+                // project and secret_name must fit the scope
+                "{\"scope\": \"GLOBAL\", \"secret_type\": \"%s\", \"metadata\": %s, \"project\": \"%s\"}".formatted(secretType, prod, PROJECT),
+                "{\"scope\": \"GLOBAL\", \"secret_type\": \"%s\", \"metadata\": %s, \"secret_name\": [\"a\"]}".formatted(secretType, prod),
+                "{\"scope\": \"PROJECT\", \"secret_type\": \"%s\", \"metadata\": %s}".formatted(secretType, prod),
+                "{\"scope\": \"PROJECT\", \"secret_type\": \"%s\", \"metadata\": %s, \"project\": \"%s\", \"secret_name\": [\"a\"]}".formatted(secretType, prod, PROJECT),
+                "{\"scope\": \"SECRET\", \"secret_type\": \"%s\", \"metadata\": %s, \"project\": \"%s\"}".formatted(secretType, prod, PROJECT),
+                "{\"scope\": \"SECRET\", \"secret_type\": \"%s\", \"metadata\": %s, \"project\": \"%s\", \"secret_name\": [\"a\", \" \"]}".formatted(secretType, prod, PROJECT),
+                "{\"scope\": \"SECRET\", \"secret_type\": \"%s\", \"metadata\": %s, \"project\": \"%s\", \"secret_name\": [\"a\", \"a\"]}".formatted(secretType, prod, PROJECT));
+        for (String body : bodies) {
+            create(SUPERADMIN, body)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code", is("INVALID_VALUE")));
+        }
+        // nothing was stored
+        mockMvc.perform(get(URL).param("secret_type", secretType).with(user(SUPERADMIN)))
+                .andExpect(jsonPath("$.total", is(0)));
+    }
+
+    @Test
+    void create_valuesBelowTheMinimum_returnInvalidValue() throws Exception {
+        createGlobal(30);
+        List<String> fields = List.of(
+                "\"spec\": {\"schedule\": {\"max_lifetime_days\": 0}}",
+                "\"spec\": {\"schedule\": {\"rotate_before_days\": -1}}",
+                "\"revoke\": {\"enabled\": false, \"grace_days\": -1}",
+                "\"notify\": {\"pre_notify_days\": -1}",
+                "\"notify\": {\"upload_reminder\": -1}");
+        for (String field : fields) {
+            create(PROJECT_ADMIN, """
+                    {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "%s", %s}"""
+                    .formatted(secretType, PROJECT, field))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code", is("INVALID_VALUE")))
+                    .andExpect(jsonPath("$.message", containsString("must be at least")));
+        }
+        // pre_notify_days must be greater than rotate_before_days
+        create(PROJECT_ADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "%s",
+                 "spec": {"schedule": {"rotate_before_days": 5}}, "notify": {"pre_notify_days": 5}}"""
+                .formatted(secretType, PROJECT))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_VALUE")))
+                .andExpect(jsonPath("$.message", containsString("pre_notify_days")));
+    }
+
+    @Test
+    void malformedBody_isUnprocessable() throws Exception {
+        create(SUPERADMIN, "{\"scope\": \"GLOBAL\",").andExpect(status().isUnprocessableEntity());
+        create(SUPERADMIN, """
+                {"scope": "GLOBAL", "secret_type": "%s", "metadata": {"environment": "PROD"},
+                 "spec": {"schedule": {"max_lifetime_days": "thirty"}}}""".formatted(secretType))
+                .andExpect(status().isUnprocessableEntity());
+        String globalId = createGlobal(30);
+        patch(SUPERADMIN, globalId, "{\"version\": ").andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void updateAndDelete_byUsersWithoutRightsOnTheProject_areForbidden() throws Exception {
+        createGlobal(30);
+        String paymentsId = id(create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk()));
+        String otherId = id(create(SUPERADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "other",
+                 "spec": {"schedule": {"max_lifetime_days": 21}}}""".formatted(secretType)).andExpect(status().isOk()));
+
+        // an admin of payments has no rights on a policy of another project
+        patch(PROJECT_ADMIN, otherId, "{\"revoke\": {\"grace_days\": 2}}").andExpect(status().isForbidden());
+        mockMvc.perform(delete(URL + "/{id}", otherId).with(user(PROJECT_ADMIN))).andExpect(status().isForbidden());
+
+        // a viewer has no policy rights on payments
+        patch("viewer", paymentsId, "{\"revoke\": {\"grace_days\": 2}}").andExpect(status().isForbidden());
+        mockMvc.perform(delete(URL + "/{id}", paymentsId).with(user("viewer"))).andExpect(status().isForbidden());
+
+        // destroy is checked the same way once the policy is DISABLED
+        mockMvc.perform(delete(URL + "/{id}", otherId).with(user(SUPERADMIN))).andExpect(status().isOk());
+        mockMvc.perform(delete(URL + "/{id}", otherId).param("destroy", "true").with(user(PROJECT_ADMIN)))
+                .andExpect(status().isForbidden());
+
+        // nothing changed on the payments policy
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("scope", "PROJECT").param("project", PROJECT)
+                        .with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.policies[0].version", is(1)))
+                .andExpect(jsonPath("$.policies[0].state", is("ACTIVE")));
+    }
+
+    @Test
+    void unknownPolicyId_isNotFound() throws Exception {
+        String unknown = "pol_" + UUID.randomUUID().toString().replace("-", "");
+        patch(SUPERADMIN, unknown, "{\"revoke\": {\"grace_days\": 2}}")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message", containsString(unknown)));
+        mockMvc.perform(delete(URL + "/{id}", unknown).with(user(SUPERADMIN))).andExpect(status().isNotFound());
+        mockMvc.perform(delete(URL + "/{id}", unknown).param("destroy", "true").with(user(SUPERADMIN)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void destroy_activePolicy_isInvalidState() throws Exception {
+        createGlobal(30);
+        String projectId = id(create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk()));
+        String secretId = id(create(PROJECT_ADMIN, secretPolicy("[\"db\"]")).andExpect(status().isOk()));
+
+        for (String policyId : List.of(projectId, secretId)) {
+            mockMvc.perform(delete(URL + "/{id}", policyId).param("destroy", "true").with(user(PROJECT_ADMIN)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code", is("INVALID_STATE")))
+                    .andExpect(jsonPath("$.message", containsString("soft-delete")));
+        }
+        // both are still there and ACTIVE, next to the GLOBAL policy
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("project", PROJECT).with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.total", is(3)));
+    }
+
+    @Test
+    void updateGlobal_thatUnsetsAField_isRejected() throws Exception {
+        String globalId = createGlobal(30);
+        // spec is replaced as a whole, so this drops rotate_before_days
+        patch(SUPERADMIN, globalId, "{\"spec\": {\"schedule\": {\"max_lifetime_days\": 30}}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_VALUE")))
+                .andExpect(jsonPath("$.message", containsString("rotate_before_days")));
+        patch(SUPERADMIN, globalId, "{\"revoke\": {\"enabled\": null, \"grace_days\": 7}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("revoke.enabled")));
+        mockMvc.perform(get(URL).param("secret_type", secretType).with(user(SUPERADMIN)))
+                .andExpect(jsonPath("$.policies[0].version", is(1)))
+                .andExpect(jsonPath("$.policies[0].spec.schedule.rotate_before_days", is(7)));
+    }
+
+    @Test
+    void find_unknownScopeOrState_isInvalidValue() throws Exception {
+        mockMvc.perform(get(URL).param("scope", "TEAM").with(user(SUPERADMIN)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_VALUE")));
+        mockMvc.perform(get(URL).param("state", "DELETED").with(user(SUPERADMIN)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is("INVALID_VALUE")));
+        // values are not case sensitive
+        mockMvc.perform(get(URL).param("scope", "global").param("state", "disabled").with(user(SUPERADMIN)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void secretPolicy_affectedSecrets_areTheNamedSecretsThatExist() throws Exception {
+        createGlobal(30);
+        String name = "named-" + secretType.toLowerCase();
+        createSecret(name, "PROD");
+        Instant created = secretRepository.findByProjectIdAndName(PROJECT, name).map(Secret::getCreationTime).orElseThrow();
+        // "missing" has no secret, so it is not listed
+        String policyId = id(create(PROJECT_ADMIN, """
+                {"scope": "SECRET", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "%s",
+                 "secret_name": ["%s", "missing"], "spec": {"schedule": {"max_lifetime_days": 10}}}"""
+                .formatted(secretType, PROJECT, name)).andExpect(status().isOk()));
+
+        patch(PROJECT_ADMIN, policyId, "{\"revoke\": {\"grace_days\": 2}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.affected_secrets[*].name", contains(name)))
+                .andExpect(jsonPath("$.affected_secrets[0].hard_expiry_at", is(created.plus(Duration.ofDays(10)).toString())));
+        // after the delete the secret falls back to the GLOBAL 30 days
+        mockMvc.perform(delete(URL + "/{id}", policyId).with(user(PROJECT_ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.affected_secrets[*].name", contains(name)))
+                .andExpect(jsonPath("$.affected_secrets[0].hard_expiry_at", is(created.plus(Duration.ofDays(30)).toString())));
+    }
+
     private String createGlobal(int maxLifetime) throws Exception {
         return id(create(SUPERADMIN, globalPolicy(maxLifetime)).andExpect(status().isOk()));
     }
