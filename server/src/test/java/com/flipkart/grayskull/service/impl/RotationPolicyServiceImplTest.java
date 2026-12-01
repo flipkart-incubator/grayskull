@@ -7,6 +7,7 @@ import com.flipkart.grayskull.exception.NotFoundException;
 import com.flipkart.grayskull.mappers.RotationPolicyMapperImpl;
 import com.flipkart.grayskull.models.dto.rotation.AffectedSecret;
 import com.flipkart.grayskull.models.dto.rotation.CreateRotationPolicyRequest;
+import com.flipkart.grayskull.models.dto.rotation.ListRotationPoliciesResponse;
 import com.flipkart.grayskull.models.dto.rotation.PolicySpecDto;
 import com.flipkart.grayskull.models.dto.rotation.RevokeConfigDto;
 import com.flipkart.grayskull.models.dto.rotation.RotationPolicyResponse;
@@ -179,6 +180,64 @@ class RotationPolicyServiceImplTest {
 
         assertNull(service.updatePolicy("p", UpdateRotationPolicyRequest.builder().build())
                 .getAffectedSecrets().get(0).hardExpiryAt());
+    }
+
+    @Test
+    void findPolicies_superadmin_pagesInTheRepository() {
+        when(authorizer.isSuperadmin(RotationPolicyAuthorizer.READ)).thenReturn(true);
+        when(repository.find(null, TYPE, null, null, null, PolicyState.ACTIVE, 10, 5))
+                .thenReturn(List.of(base("p1", PolicyScope.PROJECT, "other", PROD).build()));
+        when(repository.count(null, TYPE, null, null, null, PolicyState.ACTIVE)).thenReturn(11L);
+
+        ListRotationPoliciesResponse page = service.findPolicies(null, TYPE, null, null, null, null, 10, 5);
+
+        assertEquals(List.of("p1"), page.policies().stream().map(RotationPolicyResponse::getPolicyId).toList());
+        assertEquals(11L, page.total());
+        verify(authorizer, never()).check(any(), any(), any());
+    }
+
+    @Test
+    void findPolicies_withProject_checksAccessBeforeQuerying() {
+        doThrow(new AccessDeniedException("no")).when(authorizer)
+                .check(PolicyScope.PROJECT, "other", RotationPolicyAuthorizer.READ);
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.findPolicies(null, TYPE, null, "other", null, "DISABLED", 0, 10));
+        verify(repository, never()).find(any(), any(), any(), any(), any(), any(), anyInt(), anyInt());
+        verify(repository, never()).count(any(), any(), any(), any(), any(), any());
+
+        when(repository.find(null, TYPE, null, PROJECT, null, PolicyState.DISABLED, 0, 10)).thenReturn(List.of());
+        when(repository.count(null, TYPE, null, PROJECT, null, PolicyState.DISABLED)).thenReturn(0L);
+        assertEquals(0L, service.findPolicies(null, TYPE, null, PROJECT, null, "DISABLED", 0, 10).total());
+        verify(authorizer).check(PolicyScope.PROJECT, PROJECT, RotationPolicyAuthorizer.READ);
+    }
+
+    @Test
+    void findPolicies_withoutProject_pagesAfterTheAuthzFilter() {
+        RotationPolicy global = base("g", PolicyScope.GLOBAL, null, PROD).build();
+        RotationPolicy own1 = base("a", PolicyScope.PROJECT, PROJECT, PROD).build();
+        RotationPolicy other = base("b", PolicyScope.PROJECT, "other", PROD).build();
+        RotationPolicy own2 = base("c", PolicyScope.SECRET, PROJECT, PROD).secretName(List.of("db")).build();
+        when(repository.find(null, TYPE, null, null, null, PolicyState.ACTIVE)).thenReturn(List.of(global, own1, other, own2));
+        when(authorizer.canAccess(PolicyScope.PROJECT, PROJECT, RotationPolicyAuthorizer.READ)).thenReturn(true);
+
+        ListRotationPoliciesResponse page = service.findPolicies(null, TYPE, null, null, null, null, 1, 5);
+
+        assertEquals(List.of("a", "c"), page.policies().stream().map(RotationPolicyResponse::getPolicyId).toList());
+        assertEquals(3L, page.total());
+        // each project is checked once
+        verify(authorizer).canAccess(PolicyScope.PROJECT, PROJECT, RotationPolicyAuthorizer.READ);
+        verify(authorizer).canAccess(PolicyScope.PROJECT, "other", RotationPolicyAuthorizer.READ);
+        verify(repository, never()).find(any(), any(), any(), any(), any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void findPolicies_withoutProject_andNoProjectAccess_isForbidden() {
+        when(repository.find(null, TYPE, null, null, null, PolicyState.ACTIVE)).thenReturn(List.of(
+                base("g", PolicyScope.GLOBAL, null, PROD).build(),
+                base("b", PolicyScope.PROJECT, "other", PROD).build()));
+
+        assertThrows(AccessDeniedException.class, () -> service.findPolicies(null, TYPE, null, null, null, null, 0, 10));
     }
 
     @Test

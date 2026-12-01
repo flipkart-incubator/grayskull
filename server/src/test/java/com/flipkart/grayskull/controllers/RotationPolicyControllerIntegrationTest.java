@@ -16,6 +16,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -267,6 +268,36 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
         mockMvc.perform(get(URL).param("limit", "0").with(user(SUPERADMIN))).andExpect(status().isBadRequest());
         mockMvc.perform(get(URL).param("limit", "101").with(user(SUPERADMIN))).andExpect(status().isBadRequest());
         mockMvc.perform(get(URL).param("offset", "-1").with(user(SUPERADMIN))).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void find_defaultsToTenPerPage_acceptsLimit100_andPagesDisabledPolicies() throws Exception {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < 11; i++) {
+            ids.add(id(create(PROJECT_ADMIN, secretPolicy("\"s" + i + "\"")).andExpect(status().isOk())));
+        }
+
+        mockMvc.perform(get(URL).param("secret_type", secretType).with(user(SUPERADMIN)))
+                .andExpect(jsonPath("$.policies", hasSize(10)))
+                .andExpect(jsonPath("$.total", is(11)));
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("limit", "100").with(user(SUPERADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.policies", hasSize(11)));
+        // past the end, paged in the query
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("project", PROJECT).param("offset", "20")
+                        .with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.policies", hasSize(0)))
+                .andExpect(jsonPath("$.total", is(11)));
+
+        mockMvc.perform(delete(URL + "/{id}", ids.get(0)).with(user(PROJECT_ADMIN))).andExpect(status().isOk());
+        mockMvc.perform(delete(URL + "/{id}", ids.get(1)).with(user(PROJECT_ADMIN))).andExpect(status().isOk());
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("project", PROJECT).param("state", "DISABLED")
+                        .param("limit", "1").with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.policies", hasSize(1)))
+                .andExpect(jsonPath("$.policies[0].state", is("DISABLED")))
+                .andExpect(jsonPath("$.total", is(2)));
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("project", PROJECT).with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.total", is(9)));
     }
 
     @Test
