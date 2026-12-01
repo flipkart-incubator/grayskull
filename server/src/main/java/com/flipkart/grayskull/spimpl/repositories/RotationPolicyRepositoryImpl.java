@@ -22,9 +22,6 @@ import java.util.TreeMap;
 
 import static org.springframework.data.mongodb.core.query.Criteria.where;
 
-/**
- * MongoTemplate based implementation of {@link RotationPolicyRepository}.
- */
 @Repository
 @AllArgsConstructor
 public class RotationPolicyRepositoryImpl implements RotationPolicyRepository {
@@ -48,6 +45,27 @@ public class RotationPolicyRepositoryImpl implements RotationPolicyRepository {
     @Override
     public List<RotationPolicy> find(PolicyScope scope, String secretType, Map<String, String> metadata, String project,
                                      String secretName, PolicyState state) {
+        Query query = filterQuery(scope, secretType, metadata, project, secretName, state).with(Sort.by(ID));
+        return List.copyOf(mongoTemplate.find(query, RotationPolicyEntity.class));
+    }
+
+    @Override
+    public List<RotationPolicy> find(PolicyScope scope, String secretType, Map<String, String> metadata, String project,
+                                     String secretName, PolicyState state, int offset, int limit) {
+        Query query = filterQuery(scope, secretType, metadata, project, secretName, state)
+                .with(Sort.by(ID)).skip(offset).limit(limit);
+        return List.copyOf(mongoTemplate.find(query, RotationPolicyEntity.class));
+    }
+
+    @Override
+    public long count(PolicyScope scope, String secretType, Map<String, String> metadata, String project,
+                      String secretName, PolicyState state) {
+        return mongoTemplate.count(filterQuery(scope, secretType, metadata, project, secretName, state),
+                RotationPolicyEntity.class);
+    }
+
+    private static Query filterQuery(PolicyScope scope, String secretType, Map<String, String> metadata, String project,
+                                     String secretName, PolicyState state) {
         List<Criteria> criteria = new ArrayList<>();
         addIfNotNull(criteria, "scope", scope);
         addIfNotNull(criteria, "secretType", secretType);
@@ -60,9 +78,7 @@ public class RotationPolicyRepositoryImpl implements RotationPolicyRepository {
         if (metadata != null) {
             metadata.forEach((key, value) -> criteria.add(where("metadata." + key).is(value)));
         }
-        Query query = criteria.isEmpty() ? new Query() : new Query(new Criteria().andOperator(criteria));
-        query.with(Sort.by(ID));
-        return List.copyOf(mongoTemplate.find(query, RotationPolicyEntity.class));
+        return criteria.isEmpty() ? new Query() : new Query(new Criteria().andOperator(criteria));
     }
 
     @Override

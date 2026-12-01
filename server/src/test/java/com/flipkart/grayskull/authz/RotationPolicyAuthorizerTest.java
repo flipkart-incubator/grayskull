@@ -23,18 +23,23 @@ class RotationPolicyAuthorizerTest {
     }
 
     @Test
-    void project_passesForProjectAdminOrSuperadmin() {
+    void project_needsThePermissionOnTheProject() {
         when(security.hasPermission("payments", "policies.update")).thenReturn(true);
         assertTrue(authorizer.canAccess(PolicyScope.PROJECT, "payments", "policies.update"));
-        verify(security, never()).hasPermission("policies.update");
 
-        when(security.hasPermission("other", "policies.update")).thenThrow(new AccessDeniedException("no"));
+        when(security.hasPermission("other", "policies.update")).thenReturn(false);
+        assertFalse(authorizer.canAccess(PolicyScope.PROJECT, "other", "policies.update"));
+    }
+
+    @Test
+    void project_superadminWithoutProjectPermissionIsDenied() {
+        // same as the secret APIs: an unknown project id has no role binding, so it is rejected even for a superadmin
         when(security.hasPermission("policies.update")).thenReturn(true);
-        assertDoesNotThrow(() -> authorizer.check(PolicyScope.SECRET, "other", "policies.update"));
+        when(security.hasPermission("unknown", "policies.update")).thenThrow(new AccessDeniedException("no"));
 
-        when(security.hasPermission("policies.update")).thenReturn(false);
         AccessDeniedException e = assertThrows(AccessDeniedException.class,
-                () -> authorizer.check(PolicyScope.SECRET, "other", "policies.update"));
-        assertTrue(e.getMessage().contains("project other"));
+                () -> authorizer.check(PolicyScope.SECRET, "unknown", "policies.update"));
+        assertTrue(e.getMessage().contains("project unknown"));
+        verify(security, never()).hasPermission("policies.update");
     }
 }

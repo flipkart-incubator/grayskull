@@ -17,9 +17,7 @@ import java.util.Map;
 import static com.flipkart.grayskull.exception.ErrorCodeException.invalidValue;
 import static com.flipkart.grayskull.models.dto.rotation.EffectiveRotationPolicy.*;
 
-/**
- * Request and value checks for rotation policies. Every failure is a 400 INVALID_VALUE.
- */
+/** Request checks for rotation policies; every failure is 400 INVALID_VALUE. */
 @Component
 @RequiredArgsConstructor
 public class RotationPolicyValidator {
@@ -34,9 +32,7 @@ public class RotationPolicyValidator {
         return parseEnum(PolicyState.class, state, "state");
     }
 
-    /**
-     * Checks the fields that identify a policy: scope, secret type, metadata, project and secret names.
-     */
+    /** Checks scope, type, metadata, project and secret names. */
     public void validateKey(PolicyScope scope, String secretType, Map<String, String> metadata, String project,
                             List<String> secretNames) {
         if (isBlank(secretType)) {
@@ -91,9 +87,7 @@ public class RotationPolicyValidator {
         }
     }
 
-    /**
-     * Checks the ranges of the values the policy itself sets. GLOBAL policies must set every value.
-     */
+    /** Checks value ranges; GLOBAL policies must set every field. */
     public void validateFieldValues(RotationPolicy policy, EffectiveRotationPolicy own) {
         checkMin(own.maxLifetimeDays(), 1, MAX_LIFETIME_DAYS);
         checkMin(own.rotateBeforeDays(), 0, ROTATE_BEFORE_DAYS);
@@ -114,9 +108,7 @@ public class RotationPolicyValidator {
         }
     }
 
-    /**
-     * Checks how the values relate to each other once inherited values are filled in.
-     */
+    /** Checks the merged values against each other. */
     public void validateEffective(EffectiveRotationPolicy effective) {
         Integer maxLifetime = effective.maxLifetimeDays();
         Integer rotateBefore = effective.rotateBeforeDays();

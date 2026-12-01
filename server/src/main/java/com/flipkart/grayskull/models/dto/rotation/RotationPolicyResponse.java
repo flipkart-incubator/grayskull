@@ -13,10 +13,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
-/**
- * A rotation policy as returned by the API. {@code affected_secrets} is only set on update and soft delete of
- * PROJECT and SECRET policies.
- */
+/** Rotation policy as returned by the API. */
 @Data
 @Builder(toBuilder = true)
 @NoArgsConstructor
@@ -49,9 +46,7 @@ public class RotationPolicyResponse {
     private NotifyConfigDto notify;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private List<AffectedSecret> affectedSecrets;
-    /**
-     * True when there were more affected secrets than the response lists.
-     */
+    /** True when affected_secrets was cut at the limit. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Boolean affectedSecretsTruncated;
 }

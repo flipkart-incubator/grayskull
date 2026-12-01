@@ -11,10 +11,7 @@ import lombok.NoArgsConstructor;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Body of POST /v1/rotation-policies. {@code scope} is a string so that an unknown value gives 400 INVALID_VALUE
- * rather than a JSON parse error. {@code secret_name} accepts a single string or an array.
- */
+/** Body of POST /v1/rotation-policies; scope is a String so bad values give INVALID_VALUE. */
 @Data
 @Builder
 @NoArgsConstructor

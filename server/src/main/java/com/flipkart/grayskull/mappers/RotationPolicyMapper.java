@@ -20,9 +20,7 @@ import org.mapstruct.MappingConstants;
 @AnnotateWith(GeneratedMapper.class)
 public interface RotationPolicyMapper {
 
-    /**
-     * Always creates a new entity object, even if the argument already is one.
-     */
+    /** Builder disabled so a new entity is always created. */
     @BeanMapping(builder = @Builder(disableBuilder = true))
     RotationPolicyEntity mapToEntity(RotationPolicy policy);
 

@@ -5,13 +5,7 @@ import com.fasterxml.jackson.databind.annotation.JsonNaming;
 
 import java.util.Map;
 
-/**
- * Policy values that apply to one secret after merging SECRET over PROJECT over GLOBAL. A value is null when no
- * layer sets it.
- *
- * @param sources for every resolved field (dotted path such as {@code spec.schedule.max_lifetime_days}) the id of the
- *                policy it came from
- */
+/** Values for one secret after merging SECRET over PROJECT over GLOBAL; sources maps each field to its policy id. */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record EffectiveRotationPolicy(
         Integer maxLifetimeDays,

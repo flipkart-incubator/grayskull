@@ -25,14 +25,7 @@ import java.util.TreeSet;
 
 import static com.flipkart.grayskull.audit.AuditConstants.*;
 
-/**
- * Writes audit entries for rotation policy changes. It is called inside the same transaction as the change, so a
- * change is never stored without its audit entry.
- * <p>
- * Metadata holds JSON under {@code old} and {@code new}. Create stores the whole new policy; update stores only the
- * changed fields as dotted paths plus the version; soft delete stores the state change; hard delete stores the id,
- * version and state of the removed policy.
- */
+/** Audits policy changes in the caller's transaction, with old/new values as JSON in metadata. */
 @Component
 @RequiredArgsConstructor
 public class RotationPolicyAuditor {

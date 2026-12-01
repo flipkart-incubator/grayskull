@@ -28,7 +28,6 @@ import com.flipkart.grayskull.spi.repositories.SecretRepository;
 import com.flipkart.grayskull.spimpl.rotation.DefaultRotationPolicySupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.security.access.AccessDeniedException;
 
 import java.time.Duration;
@@ -43,9 +42,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/**
- * Unit tests for the paths of {@link RotationPolicyServiceImpl} that the integration tests do not reach.
- */
 class RotationPolicyServiceImplTest {
 
     private static final String TYPE = "DB";
@@ -62,7 +58,7 @@ class RotationPolicyServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new RotationPolicyServiceImpl(repository, secretRepository, new RotationPolicyMapperImpl(),
-                new RotationPolicyValidator(support), new RotationPolicyResolver(support), authorizer, auditor, support);
+                new RotationPolicyValidator(support), new RotationPolicyResolver(), authorizer, auditor, support);
         when(repository.insert(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(repository.replace(any(), anyLong())).thenAnswer(invocation -> invocation.getArgument(0));
         when(repository.findActiveCandidates(any(), any())).thenReturn(List.of());
@@ -200,24 +196,6 @@ class RotationPolicyServiceImplTest {
                 .thenReturn(Optional.of(Secret.builder().name("untyped").projectId(PROJECT).providerMeta(Map.of()).build()));
         NotFoundException e = assertThrows(NotFoundException.class, () -> service.getEffectivePolicy(PROJECT, "untyped"));
         assertTrue(e.getReason().contains("no secret type"));
-    }
-
-    @Test
-    void seedGlobalPolicy_insertsOnlyWhenNoGlobalHasTheSameMetadata() {
-        RotationPolicy seed = global("pol_global_db_prod", 30, 7, 10);
-        RotationPolicy narrower = global("g-critical", 15, 7, 10);
-        narrower.setMetadata(Map.of("environment", "PROD", "tier", "critical"));
-        when(repository.find(PolicyScope.GLOBAL, TYPE, PROD, null, null, null)).thenReturn(List.of(narrower));
-
-        assertTrue(service.seedGlobalPolicy(seed));
-        ArgumentCaptor<RotationPolicy> inserted = ArgumentCaptor.forClass(RotationPolicy.class);
-        verify(repository).insert(inserted.capture());
-        assertEquals(1L, inserted.getValue().getVersion());
-        assertEquals("system", inserted.getValue().getCreatedBy());
-        verify(auditor).created(inserted.getValue());
-
-        when(repository.find(PolicyScope.GLOBAL, TYPE, PROD, null, null, null)).thenReturn(List.of(narrower, seed));
-        assertFalse(service.seedGlobalPolicy(seed));
     }
 
     private static CreateRotationPolicyRequest createRequest(PolicySpecDto spec) {

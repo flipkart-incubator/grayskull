@@ -8,49 +8,32 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/**
- * Storage for rotation policies. Implementations must enforce that there is at most one policy, in any state, per
- * (scope, secretType, metadata, project, secretName).
- */
+/** Storage for rotation policies; at most one policy per (scope, type, metadata, project, secret names). */
 public interface RotationPolicyRepository {
 
-    /**
-     * Inserts a new policy.
-     *
-     * @throws RuntimeException (a {@code DuplicateKeyException} in the default implementation) if a policy already
-     *                          exists with the same key
-     */
+    /** Throws if a policy with the same key exists. */
     RotationPolicy insert(RotationPolicy policy);
 
     Optional<RotationPolicy> findById(String policyId);
 
-    /**
-     * Finds policies matching all the non-null filters. {@code metadata} matches on each given key and value;
-     * {@code project} matches the policies of that project and all GLOBAL policies, which apply to every project;
-     * {@code secretName} matches policies whose secret names contain it.
-     */
+    /** Finds by the non-null filters; a project filter also returns GLOBAL policies. */
     List<RotationPolicy> find(PolicyScope scope, String secretType, Map<String, String> metadata, String project,
                               String secretName, PolicyState state);
 
-    /**
-     * Finds the ACTIVE policies that can apply to secrets of the given type in the given project: all GLOBAL policies
-     * of the type plus the PROJECT and SECRET policies of the type in the project.
-     */
+    /** Same filters as find, one page sorted by policy id. */
+    List<RotationPolicy> find(PolicyScope scope, String secretType, Map<String, String> metadata, String project,
+                              String secretName, PolicyState state, int offset, int limit);
+
+    /** Number of policies matching the same filters as find. */
+    long count(PolicyScope scope, String secretType, Map<String, String> metadata, String project,
+               String secretName, PolicyState state);
+
+    /** ACTIVE GLOBAL policies of the type plus the project's PROJECT and SECRET policies. */
     List<RotationPolicy> findActiveCandidates(String secretType, String project);
 
-    /**
-     * Replaces the stored policy only if its version still equals {@code expectedVersion}.
-     *
-     * @throws RuntimeException (an {@code OptimisticLockingFailureException} in the default implementation) if the
-     *                          stored version differs or the policy is gone
-     */
+    /** Replaces only if the stored version equals expectedVersion. */
     RotationPolicy replace(RotationPolicy policy, long expectedVersion);
 
-    /**
-     * Removes the policy only if it is DISABLED and its version still equals {@code expectedVersion}.
-     *
-     * @throws RuntimeException (an {@code OptimisticLockingFailureException} in the default implementation) if nothing
-     *                          was removed
-     */
+    /** Deletes only if DISABLED and still at expectedVersion. */
     void deleteDisabled(String policyId, long expectedVersion);
 }

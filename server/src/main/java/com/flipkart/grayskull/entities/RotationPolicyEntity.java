@@ -7,19 +7,7 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.mapping.Document;
 
-/**
- * MongoDB entity for {@link RotationPolicy}.
- * <p>
- * The unique index allows one policy, in any state, per (scope, secretType, metadata, project, secretName). Metadata
- * is stored with sorted keys so that the index does not depend on key order. secretName is an array, so for SECRET
- * policies the index also stops two policies from naming the same secret.
- * <p>
- * {@code version} is managed by the repository (version-guarded replace) and not by Spring Data's {@code @Version},
- * because it must start at 1 and also go up on soft delete.
- * <p>
- * It has no builder of its own: policies are built with {@link RotationPolicy#builder()} and mapped to this entity by
- * {@link com.flipkart.grayskull.mappers.RotationPolicyMapper}.
- */
+/** Mongo entity; the unique index allows one policy per (scope, type, metadata, project, secret names). */
 @NoArgsConstructor
 @Getter
 @Document(collection = "rotation_policy")

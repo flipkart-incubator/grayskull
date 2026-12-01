@@ -24,11 +24,6 @@ class DefaultRotationPolicySupportTest {
     }
 
     @Test
-    void globalDefaults_isEmpty() {
-        assertEquals(List.of(), support.globalDefaults());
-    }
-
-    @Test
     void secretTypeOf_readsStringTypeFromProviderMeta() {
         assertEquals(Optional.of("API_KEY"), support.secretTypeOf(secret(Map.of("type", "API_KEY"))));
         assertEquals(Optional.empty(), support.secretTypeOf(secret(Map.of("type", 5))));

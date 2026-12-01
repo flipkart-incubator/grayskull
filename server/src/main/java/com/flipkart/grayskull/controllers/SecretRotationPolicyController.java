@@ -14,9 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * Lets secret owners see the rotation policy values that apply to their secret and which policy each value came from.
- */
+/** Effective rotation policy of a secret, with the policy each value came from. */
 @RestController
 @RequestMapping("/v1/projects/{projectId}/secrets/{secretName}/rotation-policy")
 @RequiredArgsConstructor

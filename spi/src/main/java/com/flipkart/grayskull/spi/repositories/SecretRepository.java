@@ -79,10 +79,7 @@ public interface SecretRepository {
      */
     void delete(Secret secret);
 
-    /**
-     * Finds up to {@code limit} ACTIVE secrets of a project whose provider metadata has every given key and value.
-     * The default implementation filters in memory; implementations should push the filter into their query.
-     */
+    /** Up to limit ACTIVE secrets of a project whose providerMeta has every given entry. */
     default List<Secret> findActiveByProviderMeta(String projectId, Map<String, String> providerMeta, int limit) {
         int count = (int) countByProjectIdAndState(projectId, LifecycleState.ACTIVE);
         if (count == 0) {

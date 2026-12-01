@@ -4,10 +4,7 @@ import lombok.Getter;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
-/**
- * A {@link ResponseStatusException} that carries its own error code (e.g. INVALID_VALUE) instead of the HTTP status
- * name. {@link GlobalExceptionHandler} puts the code in the response.
- */
+/** ResponseStatusException with its own error code, e.g. INVALID_VALUE. */
 @Getter
 public class ErrorCodeException extends ResponseStatusException {
 

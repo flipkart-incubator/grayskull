@@ -2,19 +2,13 @@ package com.flipkart.grayskull.spimpl.rotation;
 
 import com.flipkart.grayskull.spi.RotationPolicySupport;
 import com.flipkart.grayskull.spi.models.Secret;
-import com.flipkart.grayskull.spi.models.rotation.RotationPolicy;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/**
- * Default {@link RotationPolicySupport}: any non-blank secret type and non-empty metadata are accepted, no GLOBAL policies are seeded, and
- * a secret's type and metadata are read from its provider metadata ({@code type} key for the type). Deployments
- * replace it with their own {@code @Primary} bean.
- */
+/** Default support: type and metadata come from providerMeta; deployments override it with a @Primary bean. */
 @Component
 public class DefaultRotationPolicySupport implements RotationPolicySupport {
 
@@ -28,11 +22,6 @@ public class DefaultRotationPolicySupport implements RotationPolicySupport {
         if (metadata == null || metadata.isEmpty()) {
             throw new IllegalArgumentException("metadata is required");
         }
-    }
-
-    @Override
-    public List<RotationPolicy> globalDefaults() {
-        return List.of();
     }
 
     @Override

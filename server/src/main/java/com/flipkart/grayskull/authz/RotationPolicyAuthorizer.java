@@ -7,15 +7,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.function.BooleanSupplier;
 
-/**
- * Authorization for rotation policies. Which check applies depends on the scope of the policy, which for get, update
- * and delete is only known after loading it, so the checks run in the service instead of {@code @PreAuthorize}.
- * <ul>
- *     <li>GLOBAL: the global permission (superadmin).</li>
- *     <li>PROJECT / SECRET: the permission on the policy's project (project admin), or the global permission.</li>
- * </ul>
- * Authorization providers may either return false or throw {@link AccessDeniedException}; both count as a denial.
- */
+/** Scope-based authz: GLOBAL needs the global permission, PROJECT/SECRET need it on the project. */
 @Component
 @RequiredArgsConstructor
 public class RotationPolicyAuthorizer {
@@ -27,9 +19,6 @@ public class RotationPolicyAuthorizer {
 
     private final GrayskullSecurity grayskullSecurity;
 
-    /**
-     * Whether the caller has the action at the global level.
-     */
     public boolean isSuperadmin(String action) {
         return allowed(() -> grayskullSecurity.hasPermission(action));
     }
@@ -38,12 +27,9 @@ public class RotationPolicyAuthorizer {
         if (scope == PolicyScope.GLOBAL) {
             return isSuperadmin(action);
         }
-        return allowed(() -> grayskullSecurity.hasPermission(project, action)) || isSuperadmin(action);
+        return allowed(() -> grayskullSecurity.hasPermission(project, action));
     }
 
-    /**
-     * @throws AccessDeniedException if the caller may not perform the action on policies at this scope
-     */
     public void check(PolicyScope scope, String project, String action) {
         if (!canAccess(scope, project, action)) {
             String target = scope == PolicyScope.GLOBAL ? "GLOBAL rotation policies"

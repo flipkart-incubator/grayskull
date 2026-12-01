@@ -11,6 +11,7 @@ import com.flipkart.grayskull.models.dto.rotation.AffectedSecret;
 import com.flipkart.grayskull.models.dto.rotation.CreateRotationPolicyRequest;
 import com.flipkart.grayskull.models.dto.rotation.DestroyRotationPolicyResponse;
 import com.flipkart.grayskull.models.dto.rotation.EffectiveRotationPolicy;
+import com.flipkart.grayskull.models.dto.rotation.ListRotationPoliciesResponse;
 import com.flipkart.grayskull.models.dto.rotation.RotationPolicyResponse;
 import com.flipkart.grayskull.models.dto.rotation.UpdateRotationPolicyRequest;
 import com.flipkart.grayskull.service.interfaces.RotationPolicyService;
@@ -119,38 +120,48 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
     }
 
     @Override
-    public List<RotationPolicyResponse> findPolicies(String scope, String secretType, Map<String, String> metadata,
-                                                     String project, String secretName, String state) {
+    public ListRotationPoliciesResponse findPolicies(String scope, String secretType, Map<String, String> metadata,
+                                                     String project, String secretName, String state, int offset,
+                                                     int limit) {
         PolicyScope scopeFilter = scope == null ? null : validator.parseScope(scope);
         PolicyState stateFilter = state == null ? PolicyState.ACTIVE : validator.parseState(state);
-        List<RotationPolicy> policies = rotationPolicyRepository.find(scopeFilter, secretType, metadata, project,
-                secretName, stateFilter);
 
-        if (authorizer.isSuperadmin(RotationPolicyAuthorizer.READ)) {
-            return policies.stream().map(rotationPolicyMapper::toResponse).toList();
+        boolean superadmin = authorizer.isSuperadmin(RotationPolicyAuthorizer.READ);
+        if (superadmin || project != null) {
+            if (!superadmin) {
+                // admin of the requested project: its policies plus the GLOBAL ones
+                authorizer.check(PolicyScope.PROJECT, project, RotationPolicyAuthorizer.READ);
+            }
+            List<RotationPolicy> page = rotationPolicyRepository.find(scopeFilter, secretType, metadata, project,
+                    secretName, stateFilter, offset, limit);
+            long total = rotationPolicyRepository.count(scopeFilter, secretType, metadata, project, secretName,
+                    stateFilter);
+            return new ListRotationPoliciesResponse(page.stream().map(rotationPolicyMapper::toResponse).toList(), total);
         }
-        if (project != null) {
-            // admin of the requested project: its policies plus the GLOBAL ones
-            authorizer.check(PolicyScope.PROJECT, project, RotationPolicyAuthorizer.READ);
-            return policies.stream().map(rotationPolicyMapper::toResponse).toList();
-        }
-        // no project given: PROJECT/SECRET policies of the projects the caller administers, and the GLOBAL policies
-        // only if that shows the caller is an admin of at least one project
+
+        // no project: the caller's own projects' policies, plus GLOBAL if they administer at least one;
+        // readable projects are only known after authz, so this case is paged in memory
+        List<RotationPolicy> policies = rotationPolicyRepository.find(scopeFilter, secretType, metadata, null,
+                secretName, stateFilter);
         Map<String, Boolean> projectAccess = new HashMap<>();
-        List<RotationPolicy> projectPolicies = policies.stream()
+        boolean adminOfAny = policies.stream()
                 .filter(policy -> policy.getScope() != PolicyScope.GLOBAL)
-                .filter(policy -> projectAccess.computeIfAbsent(policy.getProject(), this::canReadProject))
-                .toList();
-        if (projectPolicies.isEmpty()) {
+                .anyMatch(policy -> projectAccess.computeIfAbsent(policy.getProject(), this::canReadProject));
+        if (!adminOfAny) {
             throw new AccessDeniedException("Not authorized to perform " + RotationPolicyAuthorizer.READ
                     + " on any matching rotation policy; pass project=<your project> to list its policies and the "
                     + "GLOBAL ones");
         }
-        return policies.stream()
+        List<RotationPolicy> visible = policies.stream()
                 .filter(policy -> policy.getScope() == PolicyScope.GLOBAL
-                        || Boolean.TRUE.equals(projectAccess.get(policy.getProject())))
+                        || projectAccess.computeIfAbsent(policy.getProject(), this::canReadProject))
+                .toList();
+        List<RotationPolicyResponse> page = visible.stream()
+                .skip(offset)
+                .limit(limit)
                 .map(rotationPolicyMapper::toResponse)
                 .toList();
+        return new ListRotationPoliciesResponse(page, visible.size());
     }
 
     private boolean canReadProject(String project) {
@@ -247,43 +258,7 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
                         + "policy applies to it"));
     }
 
-    @Override
-    @Transactional
-    public boolean seedGlobalPolicy(RotationPolicy policy) {
-        boolean exists = rotationPolicyRepository.find(PolicyScope.GLOBAL, policy.getSecretType(), policy.getMetadata(),
-                        null, null, null).stream()
-                .anyMatch(stored -> Objects.equals(stored.getMetadata(), policy.getMetadata()));
-        if (exists) {
-            return false;
-        }
-        Instant now = now();
-        RotationPolicy seed = policy.toBuilder()
-                .scope(PolicyScope.GLOBAL)
-                .version(1L)
-                .state(PolicyState.ACTIVE)
-                .metadata(new TreeMap<>(policy.getMetadata()))
-                .project(null)
-                .secretName(null)
-                .createdAt(now)
-                .createdBy(AuditConstants.DEFAULT_USER)
-                .updatedAt(now)
-                .build();
-        RotationPolicy saved = rotationPolicyRepository.insert(seed);
-        auditor.created(saved);
-        return true;
-    }
-
-    /**
-     * Checks the values of a new or changed policy: their ranges, how they relate once inherited values are filled in,
-     * and that max_lifetime_days is not raised above the GLOBAL value unless the caller is a superadmin.
-     */
-    /**
-     * Checks that the change keeps every policy below it valid. Creating, updating or disabling a GLOBAL or PROJECT
-     * policy changes the values that lower policies inherit, so each ACTIVE lower policy that inherits from the
-     * changed policy's key is re-merged with the policies as they will be after the change and checked again.
-     *
-     * @param changed the policy as it will be stored; a DISABLED one no longer takes part in resolution
-     */
+    /** Re-checks the ACTIVE lower policies that inherit from the changed policy. */
     private void validateChildren(RotationPolicy changed) {
         if (changed.getScope() == PolicyScope.SECRET) {
             return;
@@ -314,16 +289,14 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
         }
     }
 
-    /**
-     * Whether {@code child} is in a lower layer that can inherit from {@code parent}: a lower scope, the same project
-     * unless the parent is GLOBAL, and metadata that includes the parent's metadata.
-     */
+    /** True if child is a lower policy that inherits from parent. */
     private static boolean isBelow(RotationPolicy child, RotationPolicy parent) {
         return child.getScope().ordinal() > parent.getScope().ordinal()
                 && (parent.getScope() == PolicyScope.GLOBAL || Objects.equals(child.getProject(), parent.getProject()))
                 && RotationPolicyResolver.metadataMatches(parent.getMetadata(), child.getMetadata());
     }
 
+    /** Checks ranges, merged values, and that only a superadmin raises max_lifetime_days above GLOBAL. */
     private void validateValues(RotationPolicy policy, RotationPolicy previous) {
         EffectiveRotationPolicy own = resolver.merge(List.of(policy));
         validator.validateFieldValues(policy, own);
@@ -361,16 +334,7 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
         }
     }
 
-    /**
-     * Adds the secrets this PROJECT or SECRET policy applies to, with their hard expiry under the policies as they are
-     * now stored. A secret counts only if {@code applied} is in the policies that resolve for it, so secrets that a more
-     * specific policy of the same scope takes over are left out. For a soft delete {@code applied} is the policy as it
-     * was before, and the expiry shows the fallback to the layer above.
-     * <p>
-     * Not computed for GLOBAL policies, which can cover very many secrets. Secrets are looked up by type and metadata
-     * in the database and capped at {@link #MAX_AFFECTED_SECRETS}; {@code affected_secrets_truncated} says when the
-     * cap was hit.
-     */
+    /** Adds the secrets this PROJECT/SECRET policy applies to and their hard expiry, capped at MAX_AFFECTED_SECRETS. */
     private RotationPolicyResponse withAffectedSecrets(RotationPolicy policy, RotationPolicy applied) {
         RotationPolicyResponse response = rotationPolicyMapper.toResponse(policy);
         if (policy.getScope() == PolicyScope.GLOBAL) {
@@ -414,9 +378,7 @@ public class RotationPolicyServiceImpl implements RotationPolicyService {
                 .build();
     }
 
-    /**
-     * Activation of the current version plus max_lifetime_days.
-     */
+    /** Last rotation (or creation) plus max_lifetime_days. */
     private static Instant hardExpiry(Secret secret, EffectiveRotationPolicy effective) {
         Instant activation = secret.getLastRotated() != null ? secret.getLastRotated() : secret.getCreationTime();
         if (activation == null || effective.maxLifetimeDays() == null) {

@@ -44,9 +44,7 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
     @Autowired
     private SecretRepository secretRepository;
 
-    /**
-     * Each test uses its own secret type so that policies from other tests never collide or match.
-     */
+    /** Unique secret type per test, so tests never see each other's policies. */
     private String secretType;
 
     @BeforeEach
@@ -92,7 +90,7 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
 
         mockMvc.perform(get(URL).param("secret_type", secretType).param("metadata.environment", "PROD").with(user(PROJECT_ADMIN)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].scope", containsInAnyOrder("GLOBAL", "PROJECT")));
+                .andExpect(jsonPath("$.policies[*].scope", containsInAnyOrder("GLOBAL", "PROJECT")));
 
         mockMvc.perform(delete(URL + "/{id}", policyId).with(user(PROJECT_ADMIN)))
                 .andExpect(status().isOk())
@@ -109,7 +107,7 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code", is("INVALID_STATE")));
         mockMvc.perform(get(URL).param("secret_type", secretType).param("state", "DISABLED").with(user(PROJECT_ADMIN)))
-                .andExpect(jsonPath("$[*].policy_id", contains(policyId)));
+                .andExpect(jsonPath("$.policies[*].policy_id", contains(policyId)));
 
         // a DISABLED policy still blocks a new one at the same scope
         create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isConflict());
@@ -213,8 +211,8 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.secret_name", contains("a", "b")));
         create(PROJECT_ADMIN, secretPolicy("\"b\"")).andExpect(status().isConflict());
         mockMvc.perform(get(URL).param("secret_type", secretType).param("secret_name", "b").with(user(PROJECT_ADMIN)))
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].scope", is("SECRET")));
+                .andExpect(jsonPath("$.policies", hasSize(1)))
+                .andExpect(jsonPath("$.policies[0].scope", is("SECRET")));
     }
 
     @Test
@@ -226,14 +224,49 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
                  "spec": {"schedule": {"max_lifetime_days": 21}}}""".formatted(secretType)).andExpect(status().isOk());
 
         mockMvc.perform(get(URL).param("secret_type", secretType).with(user(PROJECT_ADMIN)))
-                .andExpect(jsonPath("$[*].project", containsInAnyOrder(nullValue(), is(PROJECT))));
+                .andExpect(jsonPath("$.policies[*].project", containsInAnyOrder(nullValue(), is(PROJECT))));
         mockMvc.perform(get(URL).param("secret_type", secretType).with(user(SUPERADMIN)))
-                .andExpect(jsonPath("$", hasSize(3)));
+                .andExpect(jsonPath("$.policies", hasSize(3)));
         // "metadata." without a key is ignored; other metadata keys filter
         mockMvc.perform(get(URL).param("secret_type", secretType).param("metadata.", "x")
                         .param("metadata.environment", "NON_PROD").with(user(SUPERADMIN)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(0)));
+                .andExpect(jsonPath("$.policies", hasSize(0)));
+    }
+
+    @Test
+    void find_isPagedWithOffsetAndLimit() throws Exception {
+        createGlobal(30);
+        create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk());
+        create(SUPERADMIN, """
+                {"scope": "PROJECT", "secret_type": "%s", "metadata": {"environment": "PROD"}, "project": "other",
+                 "spec": {"schedule": {"max_lifetime_days": 21}}}""".formatted(secretType)).andExpect(status().isOk());
+
+        // superadmin: paged in the query
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("limit", "2").with(user(SUPERADMIN)))
+                .andExpect(jsonPath("$.policies", hasSize(2)))
+                .andExpect(jsonPath("$.total", is(3)));
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("offset", "2").param("limit", "2")
+                        .with(user(SUPERADMIN)))
+                .andExpect(jsonPath("$.policies", hasSize(1)))
+                .andExpect(jsonPath("$.total", is(3)));
+        // project admin with a project: paged in the query
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("project", PROJECT).param("limit", "1")
+                        .with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.policies", hasSize(1)))
+                .andExpect(jsonPath("$.total", is(2)));
+        // project admin without a project: paged after the authz filter
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("offset", "1").param("limit", "1")
+                        .with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.policies", hasSize(1)))
+                .andExpect(jsonPath("$.total", is(2)));
+        mockMvc.perform(get(URL).param("secret_type", secretType).param("offset", "5").with(user(PROJECT_ADMIN)))
+                .andExpect(jsonPath("$.policies", hasSize(0)))
+                .andExpect(jsonPath("$.total", is(2)));
+
+        mockMvc.perform(get(URL).param("limit", "0").with(user(SUPERADMIN))).andExpect(status().isBadRequest());
+        mockMvc.perform(get(URL).param("limit", "101").with(user(SUPERADMIN))).andExpect(status().isBadRequest());
+        mockMvc.perform(get(URL).param("offset", "-1").with(user(SUPERADMIN))).andExpect(status().isBadRequest());
     }
 
     @Test
@@ -246,11 +279,11 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
 
         mockMvc.perform(get(URL).param("secret_type", secretType).param("project", PROJECT).with(user(PROJECT_ADMIN)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].scope", containsInAnyOrder("GLOBAL", "PROJECT")))
-                .andExpect(jsonPath("$[*].project", containsInAnyOrder(nullValue(), is(PROJECT))));
+                .andExpect(jsonPath("$.policies[*].scope", containsInAnyOrder("GLOBAL", "PROJECT")))
+                .andExpect(jsonPath("$.policies[*].project", containsInAnyOrder(nullValue(), is(PROJECT))));
         mockMvc.perform(get(URL).param("secret_type", secretType).param("scope", "GLOBAL").param("project", PROJECT)
                         .with(user(PROJECT_ADMIN)))
-                .andExpect(jsonPath("$[*].scope", contains("GLOBAL")));
+                .andExpect(jsonPath("$.policies[*].scope", contains("GLOBAL")));
         mockMvc.perform(get(URL).param("secret_type", secretType).param("project", "other").with(user(PROJECT_ADMIN)))
                 .andExpect(status().isForbidden());
     }
@@ -400,6 +433,70 @@ class RotationPolicyControllerIntegrationTest extends BaseIntegrationTest {
         // needs secrets.read.metadata on the secret, which the policy-only admin does not have
         mockMvc.perform(get(url, PROJECT, secretName).with(user(PROJECT_ADMIN))).andExpect(status().isForbidden());
         mockMvc.perform(get(url, PROJECT, "missing-" + secretName).with(user(SUPERADMIN))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void withoutGlobal_unsetFieldsStayEmpty_untilAGlobalIsCreated() throws Exception {
+        // GLOBAL policies only come from the API; until one exists, nothing fills the fields lower policies leave unset
+        String projectId = id(create(PROJECT_ADMIN, projectPolicy(21, 3)).andExpect(status().isOk()));
+        String secretName = "noglobal-" + secretType.toLowerCase();
+        createSecret(secretName, "PROD");
+        String url = "/v1/projects/{projectId}/secrets/{secretName}/rotation-policy";
+
+        mockMvc.perform(get(url, PROJECT, secretName).with(user(SUPERADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.max_lifetime_days", is(21)))
+                .andExpect(jsonPath("$.grace_days", is(3)))
+                .andExpect(jsonPath("$.rotate_before_days", nullValue()))
+                .andExpect(jsonPath("$.revoke_enabled", nullValue()))
+                .andExpect(jsonPath("$.pre_notify_days", nullValue()))
+                .andExpect(jsonPath("$.upload_reminder", nullValue()))
+                .andExpect(jsonPath("$.sources.length()", is(2)))
+                .andExpect(jsonPath("$.sources['spec.schedule.max_lifetime_days']", is(projectId)))
+                .andExpect(jsonPath("$.sources['revoke.grace_days']", is(projectId)));
+
+        // once a GLOBAL policy is created, the project policy inherits the fields it does not set
+        String globalId = createGlobal(30);
+        mockMvc.perform(get(url, PROJECT, secretName).with(user(SUPERADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.max_lifetime_days", is(21)))
+                .andExpect(jsonPath("$.rotate_before_days", is(7)))
+                .andExpect(jsonPath("$.revoke_enabled", is(true)))
+                .andExpect(jsonPath("$.pre_notify_days", is(10)))
+                .andExpect(jsonPath("$.upload_reminder", is(5)))
+                .andExpect(jsonPath("$.sources['spec.schedule.rotate_before_days']", is(globalId)));
+    }
+
+    @Test
+    void withoutAnyPolicy_effectivePolicyIsEmpty() throws Exception {
+        String secretName = "nopolicy-" + secretType.toLowerCase();
+        createSecret(secretName, "PROD");
+
+        mockMvc.perform(get("/v1/projects/{projectId}/secrets/{secretName}/rotation-policy", PROJECT, secretName)
+                        .with(user(SUPERADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.max_lifetime_days", nullValue()))
+                .andExpect(jsonPath("$.sources.length()", is(0)));
+    }
+
+    @Test
+    void effectivePolicy_errors() throws Exception {
+        String url = "/v1/projects/{projectId}/secrets/{secretName}/rotation-policy";
+        String typed = "typed-" + secretType.toLowerCase();
+        String untyped = "untyped-" + secretType.toLowerCase();
+        createSecret(typed, "PROD");
+        createSecret(untyped, Map.of("environment", "PROD"));
+
+        // needs secrets.read.metadata on the secret: policies.* alone is not enough, and a viewer of another project
+        // has nothing here
+        mockMvc.perform(get(url, PROJECT, typed).with(user(PROJECT_ADMIN))).andExpect(status().isForbidden());
+        mockMvc.perform(get(url, PROJECT, typed).with(user("viewer"))).andExpect(status().isForbidden());
+
+        // missing secret, and a secret with no type in its provider metadata
+        mockMvc.perform(get(url, PROJECT, "missing-" + typed).with(user(SUPERADMIN))).andExpect(status().isNotFound());
+        mockMvc.perform(get(url, PROJECT, untyped).with(user(SUPERADMIN)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message", containsString("no secret type")));
     }
 
     @Test

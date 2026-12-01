@@ -5,23 +5,16 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/**
- * Revocation settings of a rotation policy.
- * A null field means the value is inherited from the layer above.
- */
+/** Revocation settings; null fields are inherited. */
 @Data
 @Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class RevokeConfig {
 
-    /**
-     * If false, the old version is retired but never revoked.
-     */
+    /** If false, the old version is retired but never revoked. */
     private Boolean enabled;
 
-    /**
-     * Days after N+1 activation before revoking N.
-     */
+    /** Days after N+1 activation before revoking N. */
     private Integer graceDays;
 }

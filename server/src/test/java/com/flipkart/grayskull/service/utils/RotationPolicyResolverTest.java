@@ -1,7 +1,6 @@
 package com.flipkart.grayskull.service.utils;
 
 import com.flipkart.grayskull.models.dto.rotation.EffectiveRotationPolicy;
-import com.flipkart.grayskull.spi.RotationPolicySupport;
 import com.flipkart.grayskull.spi.models.enums.PolicyScope;
 import com.flipkart.grayskull.spi.models.enums.PolicyState;
 import com.flipkart.grayskull.spi.models.rotation.NotifyConfig;
@@ -17,8 +16,6 @@ import java.util.Map;
 
 import static com.flipkart.grayskull.models.dto.rotation.EffectiveRotationPolicy.*;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class RotationPolicyResolverTest {
 
@@ -26,14 +23,11 @@ class RotationPolicyResolverTest {
     private static final Map<String, String> PROD = Map.of("environment", "PROD");
     private static final Map<String, String> SECRET_META = Map.of("environment", "PROD", "type", DB);
 
-    private RotationPolicySupport support;
     private RotationPolicyResolver resolver;
 
     @BeforeEach
     void setUp() {
-        support = mock(RotationPolicySupport.class);
-        when(support.globalDefaults()).thenReturn(List.of());
-        resolver = new RotationPolicyResolver(support);
+        resolver = new RotationPolicyResolver();
     }
 
     @Test
@@ -83,17 +77,6 @@ class RotationPolicyResolverTest {
     }
 
     @Test
-    void resolve_fallsBackToBuiltInGlobalDefaults() {
-        RotationPolicy builtIn = policy("pol_global_db_prod", PolicyScope.GLOBAL, null, null, PROD, 30, 7, true, 7, 10, 5);
-        when(support.globalDefaults()).thenReturn(List.of(builtIn));
-
-        EffectiveRotationPolicy effective = resolver.resolve(List.of(), DB, "payments", "x", SECRET_META);
-
-        assertEquals(30, effective.maxLifetimeDays());
-        assertEquals("pol_global_db_prod", effective.sources().get(MAX_LIFETIME_DAYS));
-    }
-
-    @Test
     void resolve_withNothingMatching_returnsNulls() {
         EffectiveRotationPolicy effective = resolver.resolve(List.of(), DB, "payments", "x", SECRET_META);
 
@@ -128,15 +111,13 @@ class RotationPolicyResolverTest {
     }
 
     @Test
-    void globalsOverlapping_includesNarrowerGlobalsAndDefaultsWithoutStoredTwin() {
+    void globalsOverlapping_includesNarrowerGlobals() {
         RotationPolicy prod = policy("g", PolicyScope.GLOBAL, null, null, PROD, 30, 7, true, 7, 10, 5);
         RotationPolicy critical = policy("g-c", PolicyScope.GLOBAL, null, null, Map.of("environment", "PROD", "tier", "critical"), 15, 7, true, 7, 10, 5);
         RotationPolicy nonProd = policy("g-np", PolicyScope.GLOBAL, null, null, Map.of("environment", "NON_PROD"), 60, 7, true, 7, 10, 5);
-        RotationPolicy prodDefault = policy("d", PolicyScope.GLOBAL, null, null, PROD, 30, 7, true, 7, 10, 5);
-        when(support.globalDefaults()).thenReturn(List.of(prodDefault));
 
         assertEquals(List.of(prod, critical), resolver.globalsOverlapping(List.of(prod, critical, nonProd), DB, PROD));
-        assertEquals(List.of(critical, prodDefault), resolver.globalsOverlapping(List.of(critical, nonProd), DB, PROD));
+        assertEquals(List.of(critical), resolver.globalsOverlapping(List.of(critical, nonProd), DB, PROD));
     }
 
     @Test

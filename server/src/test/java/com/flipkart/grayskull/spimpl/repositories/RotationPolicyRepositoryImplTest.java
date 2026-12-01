@@ -47,6 +47,25 @@ class RotationPolicyRepositoryImplTest {
     }
 
     @Test
+    void findPage_skipsLimitsAndSorts_andCountUsesTheSameFilters() {
+        when(mongoTemplate.find(any(Query.class), eq(RotationPolicyEntity.class))).thenReturn(List.of());
+        when(mongoTemplate.count(any(Query.class), eq(RotationPolicyEntity.class))).thenReturn(7L);
+
+        assertEquals(List.of(), repository.find(null, "T", null, "p", null, null, 20, 10));
+        assertEquals(7L, repository.count(null, "T", null, "p", null, null));
+
+        ArgumentCaptor<Query> page = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate).find(page.capture(), eq(RotationPolicyEntity.class));
+        assertEquals(20L, page.getValue().getSkip());
+        assertEquals(10, page.getValue().getLimit());
+        assertFalse(page.getValue().getSortObject().isEmpty());
+
+        ArgumentCaptor<Query> count = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate).count(count.capture(), eq(RotationPolicyEntity.class));
+        assertEquals(page.getValue().getQueryObject(), count.getValue().getQueryObject());
+    }
+
+    @Test
     void replace_whenVersionMoved_failsOptimistically() {
         when(mongoTemplate.findAndReplace(any(Query.class), any(RotationPolicyEntity.class))).thenReturn(null);
 

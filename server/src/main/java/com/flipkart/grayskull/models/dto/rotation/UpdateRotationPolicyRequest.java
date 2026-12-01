@@ -7,14 +7,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/**
- * Body of PATCH /v1/rotation-policies/{policyId}.
- * <p>
- * A group (spec, revoke, notify) that is present replaces the stored group as a whole, and null fields inside it
- * mean "inherit". A group that is left out stays as it is. Scope, secret type, metadata, project and secret name
- * cannot be changed. If {@code version} is given it must equal the stored version, otherwise the update fails with
- * 409.
- */
+/** Body of PATCH; a group that is sent replaces the stored one, and null fields in it are inherited. */
 @Data
 @Builder
 @NoArgsConstructor

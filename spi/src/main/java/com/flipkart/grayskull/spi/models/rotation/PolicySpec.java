@@ -5,9 +5,6 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/**
- * The spec part of a rotation policy. It holds the schedule.
- */
 @Data
 @Builder(toBuilder = true)
 @NoArgsConstructor
