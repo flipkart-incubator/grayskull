@@ -9,13 +9,12 @@ import org.mapstruct.*;
 public interface AuditOutboxMapper {
 
     /**
-     * Maps a write audit to a new PENDING outbox entry. The id is left empty so MongoDB assigns it on insert;
-     * it becomes the audit's event id.
+     * Maps a write audit to a new PENDING outbox entry. The entry keeps the audit's id (from {@code AuditIds}),
+     * so every retry of the relayer sends the same id and the audit store skips the copies it already has.
      *
      * @param auditEntry the audit to queue for the audit store
      * @return new AuditOutboxEntity object
      */
-    @Mapping(target = "id", ignore = true)
     @Mapping(target = "syncStatus", constant = "PENDING")
     @Mapping(target = "syncedAt", ignore = true)
     AuditOutboxEntity toPendingEntry(AuditEntry auditEntry);

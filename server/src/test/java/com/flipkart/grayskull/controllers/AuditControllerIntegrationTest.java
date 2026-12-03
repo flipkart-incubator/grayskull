@@ -240,17 +240,22 @@ class AuditControllerIntegrationTest extends BaseIntegrationTest {
         }
 
         @Test
-        @DisplayName("Should reject queries older than maximum allowed age")
-        void shouldRejectOldTimestampQueries() throws Exception {
+        @DisplayName("Should allow queries older than six months")
+        void shouldAllowOldTimestampQueries() throws Exception {
             final String projectId = "project-old-query";
+            final String secretName = "old-query-secret";
 
-            // Try to query with a timestamp older than 180 days (default max age)
-            String oldTimestamp = Instant.now().minus(200, ChronoUnit.DAYS).toString();
+            performCreateSecret(projectId, secretName, "value", ADMIN_USER).andExpect(status().isOk());
+
+            // there is no maximum query age any more
+            String oldTimestamp = Instant.now().minus(400, ChronoUnit.DAYS).toString();
 
             mockMvc.perform(get("/v1/audit/projects/{projectId}", projectId)
                             .with(user(ADMIN_USER))
                             .param("afterTimestamp", oldTimestamp))
-                    .andExpect(status().is4xxClientError());
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.entries", hasSize(1)))
+                    .andExpect(jsonPath("$.data.total", is(1)));
         }
 
         @Test

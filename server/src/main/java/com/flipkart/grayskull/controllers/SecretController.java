@@ -2,6 +2,7 @@ package com.flipkart.grayskull.controllers;
 
 import com.flipkart.grayskull.audit.AuditAction;
 import com.flipkart.grayskull.audit.AuditConstants;
+import com.flipkart.grayskull.audit.AuditIds;
 import com.flipkart.grayskull.spi.AuditMetadataEnhancer;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
@@ -90,6 +91,7 @@ public class SecretController {
         String actorName = authentication.getActor();
         String userId = authentication.getName();
         AuditEntry auditEntry = AuditEntry.builder()
+                .id(AuditIds.current())
                 .projectId(projectId)
                 .resourceType(AuditConstants.RESOURCE_TYPE_SECRET)
                 .resourceName(secretName)
@@ -149,6 +151,7 @@ public class SecretController {
         String actorName = authentication.getActor();
         String userId = authentication.getName();
         AuditEntry auditEntry = AuditEntry.builder()
+                .id(AuditIds.current())
                 .projectId(projectId)
                 .resourceType(AuditConstants.RESOURCE_TYPE_SECRET)
                 .resourceName(secretName)

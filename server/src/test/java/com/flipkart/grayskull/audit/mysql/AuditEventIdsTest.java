@@ -3,27 +3,31 @@ package com.flipkart.grayskull.audit.mysql;
 import com.flipkart.grayskull.spi.models.AuditEntry;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AuditEventIdsTest {
 
     @Test
-    void eventId_prefersDerbyLogId_thenEntryId() {
-        AuditEntry read = AuditEntry.builder().id("ignored").metadata(Map.of("logId", "node.5.2026-10-01T00:00:00Z")).build();
-        AuditEntry write = AuditEntry.builder().id("6ad07ae2b00167a9daf53c44").metadata(Map.of()).build();
+    void rowId_isTheAuditIdWhenItIsAUuid() {
+        UUID auditId = UUID.randomUUID();
 
-        assertThat(AuditEventIds.eventId(read)).isEqualTo("node.5.2026-10-01T00:00:00Z");
-        assertThat(AuditEventIds.eventId(write)).isEqualTo("6ad07ae2b00167a9daf53c44");
-        assertThat(AuditEventIds.eventId(AuditEntry.builder().build())).isNotBlank();
+        assertThat(AuditEventIds.rowId(AuditEntry.builder().id(auditId.toString()).build())).isEqualTo(auditId.toString());
     }
 
     @Test
-    void rowId_isDeterministic() {
-        assertThat(AuditEventIds.rowId("event-1")).isEqualTo(AuditEventIds.rowId("event-1"));
-        assertThat(AuditEventIds.rowId("event-1")).isNotEqualTo(AuditEventIds.rowId("event-2"));
+    void rowId_hashesOtherIds_andFallsBackToTheDerbyLogId() {
+        AuditEntry objectIdEntry = AuditEntry.builder().id("6ad07ae2b00167a9daf53c44").build();
+        AuditEntry bufferedWithoutId = AuditEntry.builder().metadata(Map.of("logId", "node.5.2026-10-01T00:00:00Z")).build();
+
+        assertThat(AuditEventIds.rowId(objectIdEntry))
+                .isEqualTo(UUID.nameUUIDFromBytes("6ad07ae2b00167a9daf53c44".getBytes(StandardCharsets.UTF_8)).toString());
+        assertThat(AuditEventIds.rowId(bufferedWithoutId)).isEqualTo(AuditEventIds.rowId(bufferedWithoutId));
+        assertThat(AuditEventIds.rowId(AuditEntry.builder().build())).isNotNull();
     }
 
     @Test

@@ -9,8 +9,11 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 /**
- * Derives stable ids for audit rows, so the same event always maps to the same row and a retried copy is detected
- * as a duplicate.
+ * Row ids and stored timestamps of audit rows.
+ * <p>
+ * An audit gets its id once, where it is created, from the request's MDC ({@link com.flipkart.grayskull.audit.AuditIds}),
+ * and keeps it in the outbox or Derby through every retry; that id is the row id, so a re-sent copy is detected as a
+ * duplicate.
  */
 @UtilityClass
 public class AuditEventIds {
@@ -19,26 +22,28 @@ public class AuditEventIds {
     public static final String LOG_ID_KEY = "logId";
 
     /**
-     * Event id of an audit entry: the Derby log id for read audits, otherwise the entry's own id (the outbox or
-     * MongoDB id). Entries with neither get a random id; they are written once, so they need no deduplication.
+     * Row id of an audit (a UUID string): its own id when that is a UUID. Other ids (MongoDB ObjectIds of older
+     * entries or of a backfill) and entries buffered by Derby before they had an id (their log id) are hashed into a
+     * stable UUID. Entries with neither are written once, so a random id is enough.
      */
-    public static String eventId(AuditEntry entry) {
-        if (entry.getMetadata() != null && entry.getMetadata().get(LOG_ID_KEY) != null) {
-            return entry.getMetadata().get(LOG_ID_KEY);
+    public static String rowId(AuditEntry entry) {
+        String id = entry.getId() != null ? entry.getId() : logId(entry);
+        if (id == null) {
+            return UUID.randomUUID().toString();
         }
-        if (entry.getId() != null) {
-            return entry.getId();
+        try {
+            return UUID.fromString(id).toString();
+        } catch (IllegalArgumentException notAUuid) {
+            return UUID.nameUUIDFromBytes(id.getBytes(StandardCharsets.UTF_8)).toString();
         }
-        return UUID.randomUUID().toString();
     }
 
-    /** Deterministic 16-byte row id for an event id. */
-    public static UUID rowId(String eventId) {
-        return UUID.nameUUIDFromBytes(eventId.getBytes(StandardCharsets.UTF_8));
-    }
-
-    /** MySQL {@code DATETIME(6)} keeps microseconds; truncating up front keeps cursors and stored values equal. */
+    /** MySQL {@code DATETIME(6)} keeps microseconds; truncating up front keeps stored and returned values equal. */
     public static Instant toStoredTimestamp(Instant timestamp) {
         return (timestamp == null ? Instant.now() : timestamp).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static String logId(AuditEntry entry) {
+        return entry.getMetadata() == null ? null : entry.getMetadata().get(LOG_ID_KEY);
     }
 }

@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * End-to-end check of the MySQL audit store against real MySQL and MongoDB containers:
- * outbox + relayer, the Derby flush target, idempotent inserts and cursor paging.
+ * outbox + relayer, the Derby flush target, idempotent inserts and the paged audit API.
  */
 class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
 
@@ -53,6 +53,7 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
         List<AuditOutboxEntity> outbox = mongoTemplate.find(query(where("projectId").is(project)), AuditOutboxEntity.class);
         assertThat(outbox).singleElement().satisfies(entry -> {
             assertThat(entry.getSyncStatus()).isEqualTo(AuditSyncStatus.PENDING);
+            assertThat(UUID.fromString(entry.getId())).isNotNull(); // the audit id, assigned when it was queued
             assertThat(entry.getAction()).isEqualTo("CREATE_SECRET");
         });
 
@@ -60,7 +61,7 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
 
         AuditOutboxEntity synced = mongoTemplate.findById(outbox.get(0).getId(), AuditOutboxEntity.class);
         assertThat(synced.getSyncStatus()).isEqualTo(AuditSyncStatus.SYNCED);
-        assertThat(rowsOf(project)).singleElement().satisfies(row -> assertThat(row.getEventId()).isEqualTo(outbox.get(0).getId()));
+        assertThat(rowsOf(project)).singleElement().satisfies(row -> assertThat(row.getRowId()).isEqualTo(outbox.get(0).getId()));
 
         // re-sending the same entry (e.g. after a crash before it was marked SYNCED) is a no-op
         auditEntryRepository.saveAll(List.of(outbox.get(0)));
@@ -99,14 +100,14 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
-    void cursorPaging_returnsEveryEntryOnceNewestFirst_evenWhenInsertedOutOfOrder() throws Exception {
+    void offsetPaging_returnsEveryEntryOnceNewestFirst_includingEntriesOlderThanSixMonths() throws Exception {
         String project = "mysql-paging-" + UUID.randomUUID();
-        Instant base = Instant.now().minus(Duration.ofDays(1)).truncatedTo(ChronoUnit.SECONDS);
+        Instant base = Instant.now().minus(Duration.ofDays(400)).truncatedTo(ChronoUnit.SECONDS);
         List<AuditEntry> entries = new ArrayList<>();
         for (int i = 0; i < 250; i++) {
-            entries.add(AuditEntry.builder().id("evt-" + project + "-" + i).projectId(project).resourceType("SECRET")
+            entries.add(AuditEntry.builder().id(UUID.randomUUID().toString()).projectId(project).resourceType("SECRET")
                     .resourceName("s").action("READ_SECRET").userId("admin")
-                    .timestamp(base.plusSeconds(i / 2)) // pairs share a timestamp, exercising the id tie-breaker
+                    .timestamp(base.plus(Duration.ofDays(i))) // spans from 400 days ago to a few months ago
                     .metadata(new HashMap<>()).build());
         }
         Collections.shuffle(entries, new Random(42));
@@ -114,53 +115,50 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
 
         List<Instant> seen = new ArrayList<>();
         Set<String> ids = new HashSet<>();
-        String cursor = null;
-        do {
-            var request = get("/v2/audit/projects/{projectId}", project).with(user("admin"))
-                    .param("from", base.minusSeconds(1).toString()).param("limit", "50");
-            if (cursor != null) {
-                request.param("cursor", cursor);
-            }
-            String body = mockMvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        for (int offset = 0; offset < 250; offset += 100) {
+            String body = mockMvc.perform(get("/v1/audit/projects/{projectId}", project).with(user("admin"))
+                            .param("offset", String.valueOf(offset)).param("limit", "100"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertThat((Integer) JsonPath.read(body, "$.data.total")).isEqualTo(250);
             List<String> timestamps = JsonPath.read(body, "$.data.entries[*].timestamp");
             timestamps.forEach(t -> seen.add(Instant.parse(t)));
             ids.addAll(JsonPath.read(body, "$.data.entries[*].id"));
-            cursor = JsonPath.read(body, "$.data.nextCursor");
-        } while (cursor != null);
+        }
 
         assertThat(seen).hasSize(250);
         assertThat(ids).hasSize(250);
         assertThat(seen).isSortedAccordingTo(Comparator.reverseOrder());
+        assertThat(seen.get(seen.size() - 1)).isEqualTo(base);
     }
 
     @Test
-    void globalPaging_filtersByProjectAndTimeRange() throws Exception {
+    void globalAudits_filterByProjectActionAndAfterTimestamp() throws Exception {
         String project = "mysql-global-" + UUID.randomUUID();
-        Instant base = Instant.now().minus(Duration.ofDays(2)).truncatedTo(ChronoUnit.SECONDS);
+        Instant base = Instant.now().minus(Duration.ofDays(300)).truncatedTo(ChronoUnit.SECONDS);
         List<AuditEntry> entries = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
-            entries.add(AuditEntry.builder().id("evt-" + project + "-" + i).projectId(project).resourceType("SECRET")
-                    .resourceName("s").action("READ_SECRET").userId("admin").timestamp(base.plusSeconds(i)).build());
+            entries.add(AuditEntry.builder().id(UUID.randomUUID().toString()).projectId(project).resourceType("SECRET")
+                    .resourceName("s").action(i % 2 == 0 ? "READ_SECRET" : "CREATE_SECRET").userId("admin")
+                    .timestamp(base.plusSeconds(i)).build());
         }
         store.insertMissing(entries);
 
-        var request = get("/v2/audit").with(user("admin")).param("projectId", project).param("action", "READ_SECRET")
-                .param("from", base.plusSeconds(2).toString()).param("to", base.plusSeconds(7).toString());
+        var request = get("/v1/audit").with(user("admin")).param("projectId", project).param("action", "READ_SECRET")
+                .param("afterTimestamp", base.plusSeconds(2).toString());
         String body = mockMvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
         List<String> timestamps = JsonPath.read(body, "$.data.entries[*].timestamp");
         assertThat(timestamps).extracting(Instant::parse)
-                .containsExactly(base.plusSeconds(6), base.plusSeconds(5), base.plusSeconds(4), base.plusSeconds(3), base.plusSeconds(2));
-        assertThat((Boolean) JsonPath.read(body, "$.data.hasMore")).isFalse();
-        assertThat((Object) JsonPath.read(body, "$.data.nextCursor")).isNull();
+                .containsExactly(base.plusSeconds(8), base.plusSeconds(6), base.plusSeconds(4));
+        assertThat((Integer) JsonPath.read(body, "$.data.total")).isEqualTo(3);
     }
 
-    /** A read audit as the Derby flush hands it over: the log id {@code node.rowId.timestamp} is its event id. */
+    /** A read audit as the Derby flush hands it over: its audit id plus the log id {@code node.rowId.timestamp}. */
     private static AuditEntry bufferedReadAudit(String node, String project, long derbyRowId) {
         Instant timestamp = Instant.now();
         Map<String, String> metadata = new HashMap<>();
         metadata.put(AuditEventIds.LOG_ID_KEY, node + "." + derbyRowId + "." + timestamp);
-        return AuditEntry.builder().projectId(project).resourceType("SECRET").resourceName("s").action("READ_SECRET")
+        return AuditEntry.builder().id(UUID.randomUUID().toString()).projectId(project).resourceType("SECRET").resourceName("s").action("READ_SECRET")
                 .userId("admin").timestamp(timestamp).metadata(metadata).build();
     }
 

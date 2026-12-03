@@ -56,6 +56,10 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
         connection.close();
     }
 
+    /**
+     * Buffers a read audit. The audit id it was created with is stored with it, so every later flush of this
+     * row sends the same id and the audit store skips the copies it already has.
+     */
     @Override
     public void log(AuditEntry auditEntry) {
         try (PreparedStatement statement = connection.prepareStatement("INSERT INTO audits (event) VALUES (?)")) {

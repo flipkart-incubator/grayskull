@@ -5,10 +5,7 @@ import com.flipkart.grayskull.audit.mysql.repository.AuditEntryRowRepository;
 import com.flipkart.grayskull.configuration.AuditQueryConfiguration;
 import com.flipkart.grayskull.exception.BadRequestException;
 import com.flipkart.grayskull.mappers.AuditEntryRowMapper;
-import com.flipkart.grayskull.spi.models.AuditCursor;
 import com.flipkart.grayskull.spi.models.AuditEntry;
-import com.flipkart.grayskull.spi.models.AuditPage;
-import com.flipkart.grayskull.spi.models.AuditQuery;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.QueryTimeoutException;
@@ -17,12 +14,11 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.*;
+import java.util.function.Function;
 
 import static com.flipkart.grayskull.audit.mysql.AuditRowSpecifications.*;
 
@@ -34,16 +30,13 @@ import static com.flipkart.grayskull.audit.mysql.AuditRowSpecifications.*;
 @Service
 public class MysqlAuditStore {
 
-    /** Deepest offset the legacy offset API serves; deeper pages must use cursor paging. */
-    static final int MAX_OFFSET = 10_000;
-
     private static final String QUERY_TIMEOUT_HINT = "jakarta.persistence.query.timeout";
 
     /**
-     * Longest a cursor-API page query may run. Pages are index range scans, so this only stops filter combinations
-     * that match almost nothing in a large index range; the caller is asked to narrow the query instead.
+     * Longest an audit API query may run. Reads are index range scans, so this only stops filter combinations (or very
+     * deep offsets) that would walk a large part of an index; the caller is asked to narrow the query instead.
      */
-    private static final int PAGE_QUERY_TIMEOUT_MS = 5_000;
+    private static final int QUERY_TIMEOUT_MS = 5_000;
 
     private final AuditEntryRowRepository repository;
     private final AuditQueryConfiguration auditConfig;
@@ -65,79 +58,78 @@ public class MysqlAuditStore {
      */
     @Transactional(transactionManager = MysqlAuditConfiguration.TRANSACTION_MANAGER)
     public int insertMissing(Collection<? extends AuditEntry> entries) {
-        Map<UUID, AuditEntryRow> rows = new LinkedHashMap<>();
+        Map<String, AuditEntryRow> rows = new LinkedHashMap<>();
         for (AuditEntry entry : entries) {
-            AuditEntryRow row = rowMapper.toRow(entry, AuditEventIds.eventId(entry), userType(entry.getUserId()));
+            AuditEntryRow row = rowMapper.toRow(entry, userType(entry.getUserId()));
             rows.putIfAbsent(row.getRowId(), row);
         }
         if (rows.isEmpty()) {
             return 0;
         }
 
-        Set<UUID> existing = repository.findExistingRowIds(rows.keySet());
+        Set<String> existing = repository.findExistingRowIds(rows.keySet());
         List<AuditEntryRow> missing = rows.values().stream().filter(row -> !existing.contains(row.getRowId())).toList();
         repository.saveAll(missing);
         return missing.size();
     }
 
     /**
-     * One page, newest first ({@code ts desc, rowId desc}; the row id breaks timestamp ties), starting after {@code cursor}.
+     * One page of the audit API, newest first ({@code ts desc, rowId desc}; the row id breaks timestamp ties).
+     * <p>
+     * The page's ids are found first and its rows read after: skipping {@code offset} entries then walks only index
+     * entries (every index holds ts and id), instead of reading the full row of every skipped entry.
      *
-     * @throws BadRequestException if the query runs longer than {@link #PAGE_QUERY_TIMEOUT_MS}
+     * @throws BadRequestException if the query runs longer than {@link #QUERY_TIMEOUT_MS}
      */
-    public AuditPage findPage(AuditQuery query, AuditCursor cursor, int limit) {
-        Specification<AuditEntryRow> spec = matching(query);
-        if (cursor != null) {
-            spec = spec.and(afterCursor(cursor));
-        }
-        List<AuditEntryRow> rows;
-        try {
-            rows = newestFirst(spec).setMaxResults(limit + 1)
-                    .setHint(QUERY_TIMEOUT_HINT, PAGE_QUERY_TIMEOUT_MS)
-                    .getResultList();
-        } catch (QueryTimeoutException e) {
-            // not IllegalArgumentException: the @Repository adapter would translate that into a 500
-            throw new BadRequestException("Audit query took too long; narrow it with from/to or a more specific filter.");
-        }
-        boolean hasMore = rows.size() > limit;
-        List<AuditEntryRow> pageRows = hasMore ? rows.subList(0, limit) : rows;
-        AuditCursor nextCursor = null;
-        if (hasMore) {
-            AuditEntryRow last = pageRows.get(pageRows.size() - 1);
-            nextCursor = new AuditCursor(last.getTs(), last.getRowId().toString());
-        }
-        return new AuditPage(pageRows.stream().map(rowMapper::toEntry).toList(), nextCursor, hasMore);
-    }
-
-    /** Offset paging for the v1 API, capped at {@link #MAX_OFFSET}. */
-    public List<AuditEntry> findByFilters(AuditQuery query, Instant afterTimestamp, int offset, int limit) {
-        if (offset > MAX_OFFSET) {
-            throw new BadRequestException("Offset paging is limited to " + MAX_OFFSET + " entries; use the /v2/audit cursor API for deeper pages.");
-        }
-        return newestFirst(withAfter(query, afterTimestamp)).setFirstResult(offset).setMaxResults(limit)
-                .getResultList().stream().map(rowMapper::toEntry).toList();
-    }
-
-    public long countByFilters(AuditQuery query, Instant afterTimestamp) {
-        return repository.count(withAfter(query, afterTimestamp));
-    }
-
-    private TypedQuery<AuditEntryRow> newestFirst(Specification<AuditEntryRow> spec) {
+    public List<AuditEntry> findByFilters(AuditQuery query, int offset, int limit) {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
-        CriteriaQuery<AuditEntryRow> criteriaQuery = cb.createQuery(AuditEntryRow.class);
-        Root<AuditEntryRow> root = criteriaQuery.from(AuditEntryRow.class);
-        Predicate predicate = spec.toPredicate(root, criteriaQuery, cb);
+        CriteriaQuery<String> idQuery = cb.createQuery(String.class);
+        Root<AuditEntryRow> root = idQuery.from(AuditEntryRow.class);
+        idQuery.select(root.get(ROW_ID));
+        where(idQuery, root, cb, query);
+        idQuery.orderBy(cb.desc(root.get(TS)), cb.desc(root.get(ROW_ID)));
+        List<String> ids = withTimeout(entityManager.createQuery(idQuery).setFirstResult(offset).setMaxResults(limit), TypedQuery::getResultList);
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+
+        CriteriaQuery<AuditEntryRow> rowQuery = cb.createQuery(AuditEntryRow.class);
+        Root<AuditEntryRow> row = rowQuery.from(AuditEntryRow.class);
+        rowQuery.where(row.get(ROW_ID).in(ids));
+        Map<String, AuditEntryRow> rows = new HashMap<>();
+        withTimeout(entityManager.createQuery(rowQuery), TypedQuery::getResultList).forEach(r -> rows.put(r.getRowId(), r));
+        return ids.stream().map(rows::get).filter(Objects::nonNull).map(rowMapper::toEntry).toList();
+    }
+
+    /**
+     * Number of entries matching the filters.
+     *
+     * @throws BadRequestException if the query runs longer than {@link #QUERY_TIMEOUT_MS}
+     */
+    public long countByFilters(AuditQuery query) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<Long> countQuery = cb.createQuery(Long.class);
+        Root<AuditEntryRow> root = countQuery.from(AuditEntryRow.class);
+        countQuery.select(cb.count(root));
+        where(countQuery, root, cb, query);
+        return withTimeout(entityManager.createQuery(countQuery), TypedQuery::getSingleResult);
+    }
+
+    private static void where(CriteriaQuery<?> criteriaQuery, Root<AuditEntryRow> root, CriteriaBuilder cb, AuditQuery query) {
+        Predicate predicate = matching(query).toPredicate(root, criteriaQuery, cb);
         // null when no filter is given (Hibernate rejects where(null))
         if (predicate != null) {
             criteriaQuery.where(predicate);
         }
-        criteriaQuery.orderBy(cb.desc(root.get(TS)), cb.desc(root.get(ROW_ID)));
-        return entityManager.createQuery(criteriaQuery);
     }
 
-    private static Specification<AuditEntryRow> withAfter(AuditQuery query, Instant afterTimestamp) {
-        Specification<AuditEntryRow> spec = matching(query);
-        return afterTimestamp == null ? spec : spec.and(after(afterTimestamp));
+    private static <R, T> T withTimeout(TypedQuery<R> query, Function<TypedQuery<R>, T> execute) {
+        try {
+            return execute.apply(query.setHint(QUERY_TIMEOUT_HINT, QUERY_TIMEOUT_MS));
+        } catch (QueryTimeoutException e) {
+            // not IllegalArgumentException: the @Repository adapter would translate that into a 500
+            throw new BadRequestException("Audit query took too long; narrow it with afterTimestamp or a more specific filter.");
+        }
     }
 
     private String userType(String userId) {

@@ -78,6 +78,7 @@ public class AuditAspect {
             metadata.putAll(buildMetadata(arguments, result));
 
             AuditEntry entry = AuditEntry.builder()
+                    .id(AuditIds.current())
                     .projectId(projectId)
                     .resourceType(RESOURCE_TYPE_SECRET)
                     .resourceName(resourceName)

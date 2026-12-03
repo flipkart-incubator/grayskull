@@ -52,7 +52,6 @@ grayskull:
   audit:
     service-user-prefix: "service:"
     human-user-prefix: "human:"
-    max-query-age-days: 180
     # tests run the outbox relayer themselves (AuditOutboxRelayer#tick), as often as they need
     relayer:
       cron: "-"
