@@ -5,7 +5,7 @@
 -- ROW_FORMAT=COMPRESSED stores 16 KB pages in 8 KB on disk (zlib); needs innodb_file_per_table, the MySQL 8 default.
 
 CREATE TABLE audit_entry (
-  id               CHAR(36)     CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  id               VARCHAR(36)  NOT NULL,
   ts               DATETIME(6)  NOT NULL,
   project_id       VARCHAR(255) NULL,
   resource_type    VARCHAR(255) NULL,
