@@ -29,8 +29,8 @@ public class AuditIds {
      * id, the project and the secret name. A batch never repeats a secret (it is rejected), so the ids are distinct.
      */
     public static String forSecret(String projectId, String secretName) {
-        // the project id's length makes the join unambiguous: different (project, secret) pairs never give the same key
-        String key = current() + ':' + projectId.length() + ':' + projectId + secretName;
+        // project ids cannot contain ':', so different (project, secret) pairs never give the same key
+        String key = current() + ':' + projectId + ':' + secretName;
         return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString();
     }
 }
