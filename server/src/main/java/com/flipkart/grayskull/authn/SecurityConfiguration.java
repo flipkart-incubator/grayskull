@@ -47,6 +47,7 @@ public class SecurityConfiguration {
         StrictHttpFirewall firewall = new StrictHttpFirewall();
         firewall.setAllowUrlEncodedSlash(true);
         firewall.setAllowUrlEncodedDoubleSlash(true);
+        firewall.setAllowUrlEncodedPercent(true);
         // setAllowUrlEncodedDoubleSlash also unblocks a raw "//". Block it again on the raw request URI.
         firewall.getEncodedUrlBlocklist().add("//");
         return firewall;
