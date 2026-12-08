@@ -90,16 +90,17 @@ def test_user_without_permission_gets_403(make_client, admin, unique):
     assert info.value.status_code == 403
 
 
-# Names the server accepts round-trip through the client's path encoding unchanged. Spring's
-# StrictHttpFirewall rejects encoded '/', '%' and ';' with 400 before the controller runs; the Java
-# and Go clients send the same encoded bytes, so the server rejects them for every SDK.
-@pytest.mark.parametrize("name", ["a b", "a+b", "a:b", "a?b", "a#b", "näme-日本", "a_b.c-d~e"])
+# Names the server accepts round-trip through the client's path encoding unchanged. The server allows
+# encoded '/' and '%' (see SecurityConfiguration / WebServerConfiguration); ';' is still rejected by
+# Spring's StrictHttpFirewall with 400 before the controller runs, for every SDK.
+@pytest.mark.parametrize("name", ["a b", "a+b", "a:b", "a?b", "a#b", "näme-日本", "a_b.c-d~e", "a/b", "a%b",
+                                  "http://10.47.1.68:80-cl26"])
 def test_special_characters_round_trip(make_client, admin, unique, name):
     admin.create_secret(unique, name, "pub", f"value-of-{name}")
     assert make_client().get_secret(f"{unique}:{name}").private_part == f"value-of-{name}"
 
 
-@pytest.mark.parametrize("name", ["a/b", "a%b", "a;b"])
+@pytest.mark.parametrize("name", ["a;b"])
 def test_characters_rejected_by_the_server_firewall_fail_cleanly(make_client, admin, unique, name):
     admin.create_secret(unique, name, "pub", "v")
     with pytest.raises(GrayskullException) as info:
