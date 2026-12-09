@@ -35,4 +35,16 @@ public enum AuditAction {
      * Represents a secret value read via the batch endpoint.
      */
     BATCH_GET_SECRETS,
+
+    /** Rotation policy created. */
+    CREATE_ROTATION_POLICY,
+
+    /** Rotation policy updated. */
+    UPDATE_ROTATION_POLICY,
+
+    /** Rotation policy soft-deleted (DISABLED). */
+    DELETE_ROTATION_POLICY,
+
+    /** Rotation policy hard-deleted. */
+    DESTROY_ROTATION_POLICY,
 }
