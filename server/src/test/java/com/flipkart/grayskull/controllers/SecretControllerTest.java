@@ -76,9 +76,10 @@ class SecretControllerTest {
         verify(asyncAuditLogger).log(auditEntryArgumentCaptor.capture());
         Map<String, String> expectedAuditMetadata = new HashMap<>();
         expectedAuditMetadata.put("publicPart", publicPart);
+        assertThat(UUID.fromString(auditEntryArgumentCaptor.getValue().getId())).isNotNull();
         assertThat(auditEntryArgumentCaptor.getValue())
                 .usingRecursiveComparison()
-                .ignoringFields("timestamp")
+                .ignoringFields("timestamp", "id")
                 .isEqualTo(new AuditEntry(null, PROJECT_ID, AuditConstants.RESOURCE_TYPE_SECRET, SECRET_NAME, 5, AuditAction.READ_SECRET.name(), "user", "actor-name", expectedIps, null, expectedAuditMetadata));
     }
 
@@ -105,9 +106,10 @@ class SecretControllerTest {
         verify(asyncAuditLogger).log(auditEntryArgumentCaptor.capture());
         Map<String, String> expectedMetadata = new HashMap<>();
         expectedMetadata.put("publicPart", publicPart);
+        assertThat(UUID.fromString(auditEntryArgumentCaptor.getValue().getId())).isNotNull();
         assertThat(auditEntryArgumentCaptor.getValue())
                 .usingRecursiveComparison()
-                .ignoringFields("timestamp")
+                .ignoringFields("timestamp", "id")
                 .isEqualTo(new AuditEntry(null, PROJECT_ID, AuditConstants.RESOURCE_TYPE_SECRET, SECRET_NAME, 5, AuditAction.READ_SECRET_VERSION.name(), "user", "actor-name", expectedIps, null, expectedMetadata));
     }
 

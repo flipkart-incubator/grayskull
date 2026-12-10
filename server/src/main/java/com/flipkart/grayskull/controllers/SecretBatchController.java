@@ -2,6 +2,7 @@ package com.flipkart.grayskull.controllers;
 
 import com.flipkart.grayskull.audit.AuditAction;
 import com.flipkart.grayskull.audit.AuditConstants;
+import com.flipkart.grayskull.audit.AuditIds;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.models.dto.request.BatchGetSecretsRequest;
 import com.flipkart.grayskull.models.dto.response.BatchGetSecretsResponse;
@@ -60,6 +61,7 @@ public class SecretBatchController {
             metadata.put("publicPart", secret.getPublicPart());
 
             AuditEntry auditEntry = AuditEntry.builder()
+                    .id(AuditIds.forSecret(secret.getProjectId(), secret.getSecretName()))
                     .projectId(secret.getProjectId())
                     .resourceType(AuditConstants.RESOURCE_TYPE_SECRET)
                     .resourceName(secret.getSecretName())
