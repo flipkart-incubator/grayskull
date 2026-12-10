@@ -1,11 +1,13 @@
 -- One row per audit event. Rows are only inserted.
--- id is the audit's own id (a UUID string), assigned when the audit is created, which makes inserts idempotent.
+-- id is an auto-increment key, so rows are appended in key order.
+-- audit_id is the audit's own id (a UUID string), assigned when the audit is created; unique, which makes inserts idempotent.
 -- Every index ends in (ts, id) so a page of the audit API (newest first) is read in index order, with no sort.
 -- utf8mb4_bin keeps matching exact and case-sensitive, like MongoDB.
 -- ROW_FORMAT=COMPRESSED stores 16 KB pages in 8 KB on disk (zlib); needs innodb_file_per_table, the MySQL 8 default.
 
 CREATE TABLE audit_entry (
-  id               VARCHAR(36)  NOT NULL,
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  audit_id         VARCHAR(36)  NOT NULL,
   ts               DATETIME(6)  NOT NULL,
   project_id       VARCHAR(255) NULL,
   resource_type    VARCHAR(255) NULL,
@@ -19,6 +21,7 @@ CREATE TABLE audit_entry (
   metadata         JSON         NULL,
   created_at       DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (id),
+  UNIQUE KEY uk_audit_id (audit_id),
   -- project + resource name (audits of one secret)
   KEY idx_secret  (project_id, resource_name, ts, id),
   -- project only; the other filters (action, user type, resource type) are checked on these rows

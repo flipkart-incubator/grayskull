@@ -61,7 +61,10 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
 
         AuditOutboxEntity synced = mongoTemplate.findById(outbox.get(0).getId(), AuditOutboxEntity.class);
         assertThat(synced.getSyncStatus()).isEqualTo(AuditSyncStatus.SYNCED);
-        assertThat(rowsOf(project)).singleElement().satisfies(row -> assertThat(row.getRowId()).isEqualTo(outbox.get(0).getId()));
+        assertThat(rowsOf(project)).singleElement().satisfies(row -> {
+            assertThat(row.getAuditId()).isEqualTo(outbox.get(0).getId());
+            assertThat(row.getSeq()).isPositive(); // assigned by MySQL
+        });
 
         // re-sending the same entry (e.g. after a crash before it was marked SYNCED) is a no-op
         auditEntryRepository.saveAll(List.of(outbox.get(0)));
@@ -107,7 +110,7 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
         for (int i = 0; i < 250; i++) {
             entries.add(AuditEntry.builder().id(UUID.randomUUID().toString()).projectId(project).resourceType("SECRET")
                     .resourceName("s").action("READ_SECRET").userId("admin")
-                    .timestamp(base.plus(Duration.ofDays(i))) // spans from 400 days ago to a few months ago
+                    .timestamp(base.plus(Duration.ofDays(i / 2))) // pairs share a timestamp; spans 400 to ~275 days ago
                     .metadata(new HashMap<>()).build());
         }
         Collections.shuffle(entries, new Random(42));
@@ -115,9 +118,9 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
 
         List<Instant> seen = new ArrayList<>();
         Set<String> ids = new HashSet<>();
-        for (int offset = 0; offset < 250; offset += 100) {
+        for (int offset = 0; offset < 250; offset += 75) { // odd page size: page edges split pairs with equal timestamps
             String body = mockMvc.perform(get("/v1/audit/projects/{projectId}", project).with(user("admin"))
-                            .param("offset", String.valueOf(offset)).param("limit", "100"))
+                            .param("offset", String.valueOf(offset)).param("limit", "75"))
                     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             assertThat((Integer) JsonPath.read(body, "$.data.total")).isEqualTo(250);
             List<String> timestamps = JsonPath.read(body, "$.data.entries[*].timestamp");

@@ -61,44 +61,44 @@ public class MysqlAuditStore {
         Map<String, AuditEntryRow> rows = new LinkedHashMap<>();
         for (AuditEntry entry : entries) {
             AuditEntryRow row = rowMapper.toRow(entry, userType(entry.getUserId()));
-            rows.putIfAbsent(row.getRowId(), row);
+            rows.putIfAbsent(row.getAuditId(), row);
         }
         if (rows.isEmpty()) {
             return 0;
         }
 
-        Set<String> existing = repository.findExistingRowIds(rows.keySet());
-        List<AuditEntryRow> missing = rows.values().stream().filter(row -> !existing.contains(row.getRowId())).toList();
+        Set<String> existing = repository.findExistingAuditIds(rows.keySet());
+        List<AuditEntryRow> missing = rows.values().stream().filter(row -> !existing.contains(row.getAuditId())).toList();
         repository.saveAll(missing);
         return missing.size();
     }
 
     /**
-     * One page of the audit API, newest first ({@code ts desc, rowId desc}; the row id breaks timestamp ties).
+     * One page of the audit API, newest first ({@code ts desc, id desc}; the auto-increment id breaks timestamp ties).
      * <p>
-     * The page's ids are found first and its rows read after: skipping {@code offset} entries then walks only index
-     * entries (every index holds ts and id), instead of reading the full row of every skipped entry.
+     * The page's row keys are found first and its rows read after: skipping {@code offset} entries then walks only
+     * index entries (every index holds ts and the row key), instead of reading the full row of every skipped entry.
      *
      * @throws BadRequestException if the query runs longer than {@link #QUERY_TIMEOUT_MS}
      */
     public List<AuditEntry> findByFilters(AuditQuery query, int offset, int limit) {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
-        CriteriaQuery<String> idQuery = cb.createQuery(String.class);
-        Root<AuditEntryRow> root = idQuery.from(AuditEntryRow.class);
-        idQuery.select(root.get(ROW_ID));
-        where(idQuery, root, cb, query);
-        idQuery.orderBy(cb.desc(root.get(TS)), cb.desc(root.get(ROW_ID)));
-        List<String> ids = withTimeout(entityManager.createQuery(idQuery).setFirstResult(offset).setMaxResults(limit), TypedQuery::getResultList);
-        if (ids.isEmpty()) {
+        CriteriaQuery<Long> keyQuery = cb.createQuery(Long.class);
+        Root<AuditEntryRow> root = keyQuery.from(AuditEntryRow.class);
+        keyQuery.select(root.get(SEQ));
+        where(keyQuery, root, cb, query);
+        keyQuery.orderBy(cb.desc(root.get(TS)), cb.desc(root.get(SEQ)));
+        List<Long> keys = withTimeout(entityManager.createQuery(keyQuery).setFirstResult(offset).setMaxResults(limit), TypedQuery::getResultList);
+        if (keys.isEmpty()) {
             return List.of();
         }
 
         CriteriaQuery<AuditEntryRow> rowQuery = cb.createQuery(AuditEntryRow.class);
         Root<AuditEntryRow> row = rowQuery.from(AuditEntryRow.class);
-        rowQuery.where(row.get(ROW_ID).in(ids));
-        Map<String, AuditEntryRow> rows = new HashMap<>();
-        withTimeout(entityManager.createQuery(rowQuery), TypedQuery::getResultList).forEach(r -> rows.put(r.getRowId(), r));
-        return ids.stream().map(rows::get).filter(Objects::nonNull).map(rowMapper::toEntry).toList();
+        rowQuery.where(row.get(SEQ).in(keys));
+        Map<Long, AuditEntryRow> rows = new HashMap<>();
+        withTimeout(entityManager.createQuery(rowQuery), TypedQuery::getResultList).forEach(r -> rows.put(r.getSeq(), r));
+        return keys.stream().map(rows::get).filter(Objects::nonNull).map(rowMapper::toEntry).toList();
     }
 
     /**
@@ -110,7 +110,8 @@ public class MysqlAuditStore {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
         CriteriaQuery<Long> countQuery = cb.createQuery(Long.class);
         Root<AuditEntryRow> root = countQuery.from(AuditEntryRow.class);
-        countQuery.select(cb.count(root));
+        // count the primary key, which every index holds; count(root) would count audit_id and read every matching row
+        countQuery.select(cb.count(root.get(SEQ)));
         where(countQuery, root, cb, query);
         return withTimeout(entityManager.createQuery(countQuery), TypedQuery::getSingleResult);
     }

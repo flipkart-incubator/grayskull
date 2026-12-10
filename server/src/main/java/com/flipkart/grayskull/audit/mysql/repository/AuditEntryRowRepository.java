@@ -10,7 +10,7 @@ import java.util.Set;
 
 public interface AuditEntryRowRepository extends JpaRepository<AuditEntryRow, String> {
 
-    /** Row ids among {@code rowIds} that are already stored; used to skip duplicates before inserting. */
-    @Query("select r.rowId from AuditEntryRow r where r.rowId in :rowIds")
-    Set<String> findExistingRowIds(@Param("rowIds") Collection<String> rowIds);
+    /** Audit ids among {@code auditIds} that are already stored; used to skip duplicates before inserting. */
+    @Query("select r.auditId from AuditEntryRow r where r.auditId in :auditIds")
+    Set<String> findExistingAuditIds(@Param("auditIds") Collection<String> auditIds);
 }

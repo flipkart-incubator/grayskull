@@ -12,7 +12,7 @@ import org.springframework.data.jpa.domain.Specification;
 public class AuditRowSpecifications {
 
     public static final String TS = "ts";
-    public static final String ROW_ID = "rowId";
+    public static final String SEQ = "seq";
 
     /** The user type filter is SERVICE or HUMAN (the API's {@code UserType}); rows store SERVICE, HUMAN or OTHER. */
     public static Specification<AuditEntryRow> matching(AuditQuery query) {

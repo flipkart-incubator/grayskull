@@ -25,10 +25,14 @@ import java.util.Map;
 @NoArgsConstructor
 public class AuditEntryRow implements Persistable<String> {
 
+    /** The audit id, a UUID string; unique, and the entity's identity, so Hibernate can batch inserts. */
     @Id
-    /** The audit id, a UUID string. */
-    @Column(name = "id")
-    private String rowId;
+    @Column(name = "audit_id")
+    private String auditId;
+
+    /** The table's auto-increment key, assigned by MySQL on insert; breaks timestamp ties when paging. */
+    @Column(name = "id", insertable = false, updatable = false)
+    private Long seq;
 
     /** Event time; all sorting and paging use it. */
     @Column(name = "ts")
@@ -73,7 +77,7 @@ public class AuditEntryRow implements Persistable<String> {
 
     @Override
     public String getId() {
-        return rowId;
+        return auditId;
     }
 
     @Override

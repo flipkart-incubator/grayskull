@@ -13,21 +13,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AuditEventIdsTest {
 
     @Test
-    void rowId_isTheAuditIdWhenItIsAUuid() {
+    void auditId_isTheEntryIdWhenItIsAUuid() {
         UUID auditId = UUID.randomUUID();
 
-        assertThat(AuditEventIds.rowId(AuditEntry.builder().id(auditId.toString()).build())).isEqualTo(auditId.toString());
+        assertThat(AuditEventIds.auditId(AuditEntry.builder().id(auditId.toString()).build())).isEqualTo(auditId.toString());
     }
 
     @Test
-    void rowId_hashesOtherIds_andFallsBackToTheDerbyLogId() {
+    void auditId_hashesOtherIds_andFallsBackToTheDerbyLogId() {
         AuditEntry objectIdEntry = AuditEntry.builder().id("6ad07ae2b00167a9daf53c44").build();
         AuditEntry bufferedWithoutId = AuditEntry.builder().metadata(Map.of("logId", "node.5.2026-10-01T00:00:00Z")).build();
 
-        assertThat(AuditEventIds.rowId(objectIdEntry))
+        assertThat(AuditEventIds.auditId(objectIdEntry))
                 .isEqualTo(UUID.nameUUIDFromBytes("6ad07ae2b00167a9daf53c44".getBytes(StandardCharsets.UTF_8)).toString());
-        assertThat(AuditEventIds.rowId(bufferedWithoutId)).isEqualTo(AuditEventIds.rowId(bufferedWithoutId));
-        assertThat(AuditEventIds.rowId(AuditEntry.builder().build())).isNotNull();
+        assertThat(AuditEventIds.auditId(bufferedWithoutId)).isEqualTo(AuditEventIds.auditId(bufferedWithoutId));
+        assertThat(AuditEventIds.auditId(AuditEntry.builder().build())).isNotNull();
     }
 
     @Test

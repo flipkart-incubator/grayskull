@@ -39,7 +39,7 @@ class MysqlAuditStoreTest {
         AuditEntry stored = AuditEntry.builder().id(storedId.toString()).projectId("p").userId("svc:app").build();
         AuditEntry fresh = AuditEntry.builder().id(freshId.toString()).projectId("p").userId("ldap:jane").build();
         AuditEntry freshAgain = AuditEntry.builder().id(freshId.toString()).projectId("p").userId("ldap:jane").build();
-        when(repository.findExistingRowIds(anyCollection())).thenReturn(Set.of(storedId.toString()));
+        when(repository.findExistingAuditIds(anyCollection())).thenReturn(Set.of(storedId.toString()));
 
         int inserted = store.insertMissing(List.of(stored, fresh, freshAgain));
 
@@ -47,7 +47,7 @@ class MysqlAuditStoreTest {
         ArgumentCaptor<List<AuditEntryRow>> captor = ArgumentCaptor.forClass(List.class);
         verify(repository).saveAll(captor.capture());
         assertThat(captor.getValue()).singleElement().satisfies(row -> {
-            assertThat(row.getRowId()).isEqualTo(freshId.toString());
+            assertThat(row.getAuditId()).isEqualTo(freshId.toString());
             assertThat(row.getUserType()).isEqualTo("HUMAN");
             assertThat(row.isNew()).isTrue();
         });
@@ -73,7 +73,7 @@ class MysqlAuditStoreTest {
         assertThat(captor.getValue()).hasSize(3);
         assertThat(captor.getValue().get(2).getUserType()).isEqualTo("OTHER");
         AuditEntryRow row = captor.getValue().get(0);
-        assertThat(row.getRowId()).isEqualTo(AuditEventIds.rowId(readAudit));
+        assertThat(row.getAuditId()).isEqualTo(AuditEventIds.auditId(readAudit));
         assertThat(row.getUserType()).isEqualTo("SERVICE");
         assertThat(row.getMetadata()).containsEntry("logId", "n.1.t");
         assertThat(captor.getValue().get(1).getUserType()).isEqualTo("OTHER");
