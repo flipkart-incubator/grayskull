@@ -2,7 +2,8 @@ package com.flipkart.grayskull.valuereuse;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import jakarta.annotation.PostConstruct;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.IndexOperations;
 import org.springframework.data.mongodb.core.index.MongoPersistentEntityIndexResolver;
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 /**
@@ -40,14 +42,21 @@ public class SecretFingerprintService {
 
     /**
      * Creates the unique (secretId, dataVersion) index from the entity's annotations, so it exists even where
-     * {@code spring.data.mongodb.auto-index-creation} is off. A no-op when the index is already there.
+     * {@code spring.data.mongodb.auto-index-creation} is off. Runs in the background after startup and never
+     * blocks or fails it (no Mongo yet, or an index that already exists, only logs).
      */
-    @PostConstruct
+    @EventListener(ApplicationReadyEvent.class)
     void createIndexes() {
-        IndexOperations indexOps = mongoTemplate.indexOps(SecretFingerprintEntity.class);
-        new MongoPersistentEntityIndexResolver(mongoTemplate.getConverter().getMappingContext())
-                .resolveIndexFor(SecretFingerprintEntity.class)
-                .forEach(indexOps::createIndex);
+        CompletableFuture.runAsync(() -> {
+            try {
+                IndexOperations indexOps = mongoTemplate.indexOps(SecretFingerprintEntity.class);
+                new MongoPersistentEntityIndexResolver(mongoTemplate.getConverter().getMappingContext())
+                        .resolveIndexFor(SecretFingerprintEntity.class)
+                        .forEach(indexOps::createIndex);
+            } catch (RuntimeException e) {
+                log.warn("Could not create the secretFingerprint index at startup: {}", e.getMessage());
+            }
+        });
     }
 
     /** The project's HMAC keys for one request; pass the same ring to {@link #checkNotReused} and {@link #record}. */
