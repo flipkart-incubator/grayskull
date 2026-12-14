@@ -5,7 +5,9 @@ import com.flipkart.grayskull.entities.AuditSyncStatus;
 import com.mongodb.ReadPreference;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import java.time.Instant;
@@ -24,8 +26,12 @@ public class AuditOutboxMongoRepositoryImpl implements AuditOutboxMongoRepositor
     private final MongoTemplate mongoTemplate;
 
     @Override
-    public List<AuditOutboxEntity> findPending(int limit) {
-        Query query = Query.query(where(SYNC_STATUS).is(AuditSyncStatus.PENDING))
+    public List<AuditOutboxEntity> findPending(int limit, Collection<String> excludeIds) {
+        Criteria criteria = where(SYNC_STATUS).is(AuditSyncStatus.PENDING);
+        if (!excludeIds.isEmpty()) {
+            criteria.and("id").nin(excludeIds);
+        }
+        Query query = Query.query(criteria)
                 .with(Sort.by(Sort.Direction.ASC, TIMESTAMP))
                 .limit(limit)
                 .withReadPreference(ReadPreference.primary());
@@ -40,6 +46,20 @@ public class AuditOutboxMongoRepositoryImpl implements AuditOutboxMongoRepositor
     }
 
     @Override
+    public int recordFailure(String id, String error) {
+        Query query = Query.query(where("id").is(id).and(SYNC_STATUS).is(AuditSyncStatus.PENDING));
+        Update update = new Update().set("lastError", error).inc("retryCount", 1);
+        AuditOutboxEntity updated = mongoTemplate.findAndModify(query, update, FindAndModifyOptions.options().returnNew(true), AuditOutboxEntity.class);
+        return updated == null ? 0 : updated.getRetryCount();
+    }
+
+    @Override
+    public void markFailed(String id) {
+        Query query = Query.query(where("id").is(id).and(SYNC_STATUS).is(AuditSyncStatus.PENDING));
+        mongoTemplate.updateFirst(query, Update.update(SYNC_STATUS, AuditSyncStatus.FAILED), AuditOutboxEntity.class);
+    }
+
+    @Override
     public long deleteSyncedBefore(Instant cutoff) {
         // Delete in chunks to avoid spiking oplog/replication lag on live cluster
         long totalDeleted = 0;
@@ -48,7 +68,9 @@ public class AuditOutboxMongoRepositoryImpl implements AuditOutboxMongoRepositor
             Query query = Query.query(where(SYNC_STATUS).is(AuditSyncStatus.SYNCED).and(SYNCED_AT).lt(cutoff)).limit(chunkSize);
             long deleted = mongoTemplate.remove(query, AuditOutboxEntity.class).getDeletedCount();
             totalDeleted += deleted;
-            if (deleted < chunkSize) break;
+            if (deleted < chunkSize) {
+                break;
+            }
         }
         return totalDeleted;
     }

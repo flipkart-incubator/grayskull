@@ -17,5 +17,7 @@ public interface AuditOutboxMapper {
      */
     @Mapping(target = "syncStatus", constant = "PENDING")
     @Mapping(target = "syncedAt", ignore = true)
+    @Mapping(target = "retryCount", ignore = true)
+    @Mapping(target = "lastError", ignore = true)
     AuditOutboxEntity toPendingEntry(AuditEntry auditEntry);
 }

@@ -32,6 +32,12 @@ public class AuditOutboxEntity extends AuditEntry {
     /** When the entry reached the audit store; drives the purge. */
     private Instant syncedAt;
 
+    /** How often the relayer failed to store this entry for a reason that retrying cannot fix. */
+    private int retryCount;
+
+    /** Message of the last such failure; tells an operator why the entry is FAILED. */
+    private String lastError;
+
     @Id
     @Override
     public String getId() {
