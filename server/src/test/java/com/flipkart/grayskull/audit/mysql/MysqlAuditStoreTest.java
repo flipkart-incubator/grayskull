@@ -7,6 +7,7 @@ import com.flipkart.grayskull.exception.BadRequestException;
 import com.flipkart.grayskull.mappers.AuditEntryRowMapper;
 import com.flipkart.grayskull.spi.models.AuditEntry;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.QueryTimeoutException;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -15,6 +16,7 @@ import org.mapstruct.factory.Mappers;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -88,10 +90,30 @@ class MysqlAuditStoreTest {
         when(pageQuery.setFirstResult(anyInt())).thenReturn(pageQuery);
         when(pageQuery.setMaxResults(anyInt())).thenReturn(pageQuery);
         when(pageQuery.setHint(anyString(), any())).thenReturn(pageQuery);
+        org.hibernate.query.Query<?> hibernateQuery = mock();
+        when(pageQuery.unwrap(org.hibernate.query.Query.class)).thenReturn((org.hibernate.query.Query) hibernateQuery);
         when(pageQuery.getResultList()).thenThrow(new QueryTimeoutException("statement cancelled"));
         ReflectionTestUtils.setField(store, "entityManager", entityManager);
         AuditQuery query = new AuditQuery("p", null, null, "READ_SECRET", null, null);
 
         assertThrows(BadRequestException.class, () -> store.findByFilters(query, 0, 10));
+        verify(hibernateQuery).addQueryHint("MAX_EXECUTION_TIME(5000)");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void findByFilters_mysqlMaxExecutionTimeExceeded_asksTheCallerToNarrowTheQuery() {
+        EntityManager entityManager = mock(EntityManager.class, RETURNS_DEEP_STUBS);
+        TypedQuery<AuditEntryRow> pageQuery = mock();
+        when(entityManager.createQuery(any(CriteriaQuery.class))).thenReturn(pageQuery);
+        when(pageQuery.setFirstResult(anyInt())).thenReturn(pageQuery);
+        when(pageQuery.setMaxResults(anyInt())).thenReturn(pageQuery);
+        when(pageQuery.setHint(anyString(), any())).thenReturn(pageQuery);
+        when(pageQuery.unwrap(org.hibernate.query.Query.class)).thenReturn(mock(org.hibernate.query.Query.class));
+        // MySQL error 3024 is not mapped to a timeout by Hibernate
+        when(pageQuery.getResultList()).thenThrow(new PersistenceException(new SQLException("maximum statement execution time exceeded", "HY000", 3024)));
+        ReflectionTestUtils.setField(store, "entityManager", entityManager);
+
+        assertThrows(BadRequestException.class, () -> store.findByFilters(new AuditQuery("p", null, null, null, null, null), 0, 10));
     }
 }
