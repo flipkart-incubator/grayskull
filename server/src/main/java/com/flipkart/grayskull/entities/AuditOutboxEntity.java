@@ -21,8 +21,9 @@ import java.time.Instant;
 @NoArgsConstructor
 @Document(collection = "auditOutbox")
 @CompoundIndexes({
-    @CompoundIndex(name = "pending_idx", def = "{'timestamp': 1}", sparse = true, background = true),
-    @CompoundIndex(name = "synced_idx", def = "{'syncedAt': 1}", sparse = true, background = true)
+        @CompoundIndex(name = "pending_idx", def = "{'timestamp': 1}", partialFilter = "{'syncStatus': 'PENDING'}", background = true),
+        @CompoundIndex(name = "synced_idx", def = "{'syncedAt': 1}", partialFilter = "{'syncStatus': 'SYNCED'}", background = true),
+        @CompoundIndex(name = "failed_idx", def = "{'timestamp': 1}", partialFilter = "{'syncStatus': 'FAILED'}", background = true)
 })
 public class AuditOutboxEntity extends AuditEntry {
 

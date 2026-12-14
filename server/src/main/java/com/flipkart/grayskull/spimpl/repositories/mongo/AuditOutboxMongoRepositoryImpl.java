@@ -43,7 +43,7 @@ public class AuditOutboxMongoRepositoryImpl implements AuditOutboxMongoRepositor
     public long deleteSyncedBefore(Instant cutoff) {
         // Delete in chunks to avoid spiking oplog/replication lag on live cluster
         long totalDeleted = 0;
-        int chunkSize = 1000;
+        int chunkSize = 100;
         while (true) {
             Query query = Query.query(where(SYNC_STATUS).is(AuditSyncStatus.SYNCED).and(SYNCED_AT).lt(cutoff)).limit(chunkSize);
             long deleted = mongoTemplate.remove(query, AuditOutboxEntity.class).getDeletedCount();
