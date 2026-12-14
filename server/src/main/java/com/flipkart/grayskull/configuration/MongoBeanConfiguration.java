@@ -7,6 +7,7 @@ import org.springframework.data.mongodb.MongoDatabaseFactory;
 import org.springframework.data.mongodb.MongoTransactionManager;
 import org.springframework.data.mongodb.config.EnableMongoAuditing;
 import org.springframework.data.mongodb.repository.config.EnableMongoRepositories;
+import com.flipkart.grayskull.valuereuse.SecretFingerprintMongoRepository;
 
 import com.flipkart.grayskull.spimpl.repositories.ProjectRepositoryImpl;
 import com.mongodb.ReadPreference;
@@ -18,7 +19,7 @@ import com.mongodb.TransactionOptions;
  * Only loads when {@link MongoDatabaseFactory} is present on the classpath.
  * Configures repository scanning starting from ProjectRepositoryImpl package.
  */
-@EnableMongoRepositories(basePackageClasses = ProjectRepositoryImpl.class)
+@EnableMongoRepositories(basePackageClasses = { ProjectRepositoryImpl.class, SecretFingerprintMongoRepository.class })
 @EnableMongoAuditing
 @ConditionalOnClass(MongoDatabaseFactory.class)
 @Configuration

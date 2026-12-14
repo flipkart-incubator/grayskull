@@ -11,6 +11,7 @@ import com.flipkart.grayskull.models.dto.response.SecretDataResponse;
 import com.flipkart.grayskull.service.utils.AuthnUtil;
 import com.flipkart.grayskull.service.utils.SecretEncryptionUtil;
 import com.flipkart.grayskull.spi.models.Secret;
+import com.flipkart.grayskull.valuereuse.SecretFingerprintService;
 import com.flipkart.grayskull.spi.models.SecretData;
 import com.flipkart.grayskull.spi.models.enums.LifecycleState;
 import com.flipkart.grayskull.spi.repositories.ProjectRepository;
@@ -42,8 +43,9 @@ class SecretServiceImplTest {
     private final KmsConfig kmsConfig = mock();
     private final ProjectRepository projectRepository = mock();
     private final AuthnUtil authnUtil = mock();
+    private final SecretFingerprintService fingerprintService = mock();
 
-    private final SecretServiceImpl secretService = new SecretServiceImpl(secretRepository, secretDataRepository, secretMapper, secretEncryptionUtil, kmsConfig, projectRepository, authnUtil);
+    private final SecretServiceImpl secretService = new SecretServiceImpl(secretRepository, secretDataRepository, secretMapper, secretEncryptionUtil, kmsConfig, projectRepository, authnUtil, fingerprintService);
 
     @Test
     @DisplayName("destroySecret should throw NotFoundException when secret does not exist")

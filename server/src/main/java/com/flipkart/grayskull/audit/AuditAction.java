@@ -35,4 +35,9 @@ public enum AuditAction {
      * Represents a secret value read via the batch endpoint.
      */
     BATCH_GET_SECRETS,
+
+    /**
+     * Represents rotation of a project's HMAC key used for the secret value reuse check.
+     */
+    ROTATE_HMAC_KEY,
 }

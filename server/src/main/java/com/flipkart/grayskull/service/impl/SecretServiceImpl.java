@@ -9,6 +9,8 @@ import com.flipkart.grayskull.exception.NotFoundException;
 import com.flipkart.grayskull.mappers.SecretMapper;
 import com.flipkart.grayskull.models.dto.request.SecretVersionEntry;
 import com.flipkart.grayskull.spi.models.Project;
+import com.flipkart.grayskull.valuereuse.KeyRing;
+import com.flipkart.grayskull.valuereuse.SecretFingerprintService;
 import com.flipkart.grayskull.spi.models.Secret;
 import com.flipkart.grayskull.spi.models.SecretData;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
@@ -54,6 +56,7 @@ public class SecretServiceImpl implements SecretService {
     private final KmsConfig kmsConfig;
     private final ProjectRepository projectRepository;
     private final AuthnUtil authnUtil;
+    private final SecretFingerprintService fingerprintService;
 
     /**
      * Lists secrets for a given project with pagination.
@@ -104,8 +107,11 @@ public class SecretServiceImpl implements SecretService {
         Secret savedSecret = secretRepository.save(secret);
 
         SecretData secretData = secretMapper.requestToSecretData(request, savedSecret.getId());
+        String plainValue = secretData.getPrivatePart();
         secretEncryptionUtil.encryptSecretData(secretData, keyId);
         secretDataRepository.save(secretData);
+        fingerprintService.record(fingerprintService.keyRing(projectId, keyId), savedSecret.getId(),
+                secretData.getDataVersion(), plainValue);
         savedSecret.setData(secretData);
 
         return secretMapper.secretToSecretResponse(savedSecret);
@@ -224,6 +230,11 @@ public class SecretServiceImpl implements SecretService {
         String keyId = resolveKmsKeyId(projectId);
         int newVersion = secret.getCurrentDataVersion() + 1;
 
+        // Reject reuse of the last 3 values before anything is saved
+        KeyRing hmacKeys = fingerprintService.keyRing(projectId, keyId);
+        fingerprintService.checkNotReused(hmacKeys, projectId, secretName, secret.getId(),
+                secret.getCurrentDataVersion(), request.getPrivatePart());
+
         // Update Secret FIRST to leverage optimistic locking
         // If concurrent modification occurs, this will fail early before creating
         // orphaned SecretData
@@ -233,8 +244,10 @@ public class SecretServiceImpl implements SecretService {
 
         // Only create and save SecretData after Secret update succeeds
         SecretData secretData = secretMapper.upgradeRequestToSecretData(request, secret, newVersion);
+        String plainValue = secretData.getPrivatePart();
         secretEncryptionUtil.encryptSecretData(secretData, keyId);
         secretDataRepository.save(secretData);
+        fingerprintService.record(hmacKeys, secret.getId(), newVersion, plainValue);
 
         UpgradeSecretDataResponse response = new UpgradeSecretDataResponse();
         response.setProjectId(projectId);
@@ -273,6 +286,7 @@ public class SecretServiceImpl implements SecretService {
             throw new BadRequestException("Secret has to soft deleted before destroying. Call the api with destroy=false first");
         }
         secretRepository.delete(secret);
+        fingerprintService.deleteAll(secret.getId());
     }
 
     /**
