@@ -58,6 +58,7 @@ public class MysqlAuditStore {
      */
     @Transactional(transactionManager = MysqlAuditConfiguration.TRANSACTION_MANAGER)
     public int insertMissing(Collection<? extends AuditEntry> entries) {
+        // LinkedHashMap preserves insertion order; rows from the same batch stay grouped for better buffer locality
         Map<String, AuditEntryRow> rows = new LinkedHashMap<>();
         for (AuditEntry entry : entries) {
             AuditEntryRow row = rowMapper.toRow(entry, userType(entry.getUserId()));

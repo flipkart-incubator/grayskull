@@ -1,0 +1,13 @@
+----------------------------------------------------------------
+Mon Dec 14 23:13:11 IST 2026:
+Booting Derby version The Apache Software Foundation - Apache Derby - 10.16.1.1 - (1901046): instance a816c00e-01a2-75a6-bb66-000001d2d730 
+on database directory memory:/Users/utsav.gupta/Desktop/secenggRepos/oss-grayskull/derby-async-audit/testdb with class loader jdk.internal.loader.ClassLoaders$AppClassLoader@76ed5528 
+Loaded from file:/Users/utsav.gupta/.m2/repository/org/apache/derby/derby/10.16.1.1/derby-10.16.1.1.jar
+java.vendor=Homebrew
+java.runtime.version=21.0.9
+user.dir=/Users/utsav.gupta/Desktop/secenggRepos/oss-grayskull/derby-async-audit
+os.name=Mac OS X
+os.arch=aarch64
+os.version=15.4
+derby.system.home=null
+Database Class Loader started - derby.database.classpath=''

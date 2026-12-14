@@ -2,7 +2,7 @@
 -- id is an auto-increment key, so rows are appended in key order.
 -- audit_id is the audit's own id (a UUID string), assigned when the audit is created; unique, which makes inserts idempotent.
 -- Every index ends in (ts, id) so a page of the audit API (newest first) is read in index order, with no sort.
--- utf8mb4_bin keeps matching exact and case-sensitive, like MongoDB.
+-- utf8mb4_0900_bin ensures NO PAD collation: exact byte-for-byte matching like MongoDB (PAD SPACE in utf8mb4_bin causes 'team-a' == 'team-a ')
 -- ROW_FORMAT=COMPRESSED stores 16 KB pages in 8 KB on disk (zlib); needs innodb_file_per_table, the MySQL 8 default.
 
 CREATE TABLE audit_entry (
@@ -28,5 +28,5 @@ CREATE TABLE audit_entry (
   KEY idx_project (project_id, ts, id),
   -- across all projects
   KEY idx_global  (ts, id)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_bin
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_bin
   ROW_FORMAT = COMPRESSED KEY_BLOCK_SIZE = 8;

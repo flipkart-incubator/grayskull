@@ -41,7 +41,15 @@ public class AuditOutboxMongoRepositoryImpl implements AuditOutboxMongoRepositor
 
     @Override
     public long deleteSyncedBefore(Instant cutoff) {
-        Query query = Query.query(where(SYNC_STATUS).is(AuditSyncStatus.SYNCED).and(SYNCED_AT).lt(cutoff));
-        return mongoTemplate.remove(query, AuditOutboxEntity.class).getDeletedCount();
+        // Delete in chunks to avoid spiking oplog/replication lag on live cluster
+        long totalDeleted = 0;
+        int chunkSize = 1000;
+        while (true) {
+            Query query = Query.query(where(SYNC_STATUS).is(AuditSyncStatus.SYNCED).and(SYNCED_AT).lt(cutoff)).limit(chunkSize);
+            long deleted = mongoTemplate.remove(query, AuditOutboxEntity.class).getDeletedCount();
+            totalDeleted += deleted;
+            if (deleted < chunkSize) break;
+        }
+        return totalDeleted;
     }
 }

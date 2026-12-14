@@ -37,18 +37,35 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
 
     @PostConstruct
     public void init() throws SQLException {
+        // Create or reuse the Derby table (idempotent, catches if already exists).
+        boolean isNewBuffer = false;
         try (Statement statement = connection.createStatement()) {
             statement.execute("CREATE TABLE audits (id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY(START WITH 1, INCREMENT BY 1), event LONG VARCHAR)");
+            isNewBuffer = true;
         } catch (SQLException e) {
             if (!TABLE_ALREADY_EXISTS.equals(e.getSQLState())) {
                 throw e;
             }
-            return;
         }
+
         // A new buffer numbers its rows from 1 again. A checkpoint left by a previous buffer of this node (e.g. the
         // pod's disk was replaced but the pod name kept) would make the flush skip every row up to its id.
-        log.info("created a new audit buffer; resetting the checkpoint of node {}", auditProperties.getNodeName());
-        auditFlushStore.deleteCheckpoint(auditProperties.getNodeName());
+        // Always attempt reset on every startup, even if the table already exists:
+        // - If new buffer: clears stale checkpoint from a previous buffer
+        // - If reusing buffer after crash: checkpoint may be inconsistent; resetting ensures consistency
+        // The reset is idempotent in AuditFlushStore (delete non-existent row is safe).
+        String nodeName = auditProperties.getNodeName();
+        if (isNewBuffer) {
+            log.info("created a new audit buffer; resetting the checkpoint of node {}", nodeName);
+        } else {
+            log.info("reusing existing audit buffer; resetting checkpoint of node {} to ensure consistency after restart", nodeName);
+        }
+        try {
+            auditFlushStore.deleteCheckpoint(nodeName);
+        } catch (Exception e) {
+            log.error("failed to reset checkpoint for node {} (MySQL may be unreachable); the next startup will retry", nodeName, e);
+            throw new SQLException("checkpoint reset failed; audit buffer cannot initialize", e);
+        }
     }
 
     @PreDestroy

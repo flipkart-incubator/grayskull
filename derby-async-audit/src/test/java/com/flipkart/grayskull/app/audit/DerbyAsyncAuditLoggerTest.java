@@ -53,13 +53,26 @@ class DerbyAsyncAuditLoggerTest {
     }
 
     @Test
-    void testInit_TableAlreadyExists_KeepsTheCheckpoint() throws SQLException {
+    void testInit_TableAlreadyExists_StillResetsCheckpoint() throws SQLException {
         when(connection.createStatement()).thenReturn(statement);
         SQLException e = new SQLException("Table exists", "X0Y32");
         doThrow(e).when(statement).execute(anyString());
 
         assertDoesNotThrow(() -> logger.init());
-        verify(auditFlushStore, never()).deleteCheckpoint(anyString());
+        // On restart, we always reset the checkpoint even if the table already exists.
+        // This ensures the checkpoint matches the new buffer state after a crash/restart.
+        verify(auditFlushStore).deleteCheckpoint("test-node");
+    }
+
+    @Test
+    void testInit_CheckpointResetFails_PropagatesException() throws SQLException {
+        when(connection.createStatement()).thenReturn(statement);
+        doThrow(new RuntimeException("MySQL unreachable")).when(auditFlushStore).deleteCheckpoint(anyString());
+
+        // If checkpoint reset fails (e.g., MySQL unreachable), init() should fail so the pod doesn't start.
+        // The next restart will retry the reset before creating the table.
+        assertThrows(SQLException.class, () -> logger.init());
+        verify(auditFlushStore).deleteCheckpoint("test-node");
     }
 
     @Test

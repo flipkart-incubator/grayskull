@@ -6,23 +6,24 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.experimental.SuperBuilder;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
 
 /**
  * A write audit saved in the same MongoDB transaction as the secret change, waiting to be copied to the audit store.
- * The indexes are created outside the application:
- * <pre>
- * db.auditOutbox.createIndex({timestamp: 1}, {name: "pending_idx", partialFilterExpression: {syncStatus: "PENDING"}})
- * db.auditOutbox.createIndex({syncedAt: 1}, {name: "synced_idx", partialFilterExpression: {syncStatus: "SYNCED"}})
- * </pre>
  */
 @SuperBuilder(toBuilder = true)
 @Getter
 @Setter
 @NoArgsConstructor
 @Document(collection = "auditOutbox")
+@CompoundIndexes({
+    @CompoundIndex(name = "pending_idx", def = "{'timestamp': 1}", sparse = true, background = true),
+    @CompoundIndex(name = "synced_idx", def = "{'syncedAt': 1}", sparse = true, background = true)
+})
 public class AuditOutboxEntity extends AuditEntry {
 
     private AuditSyncStatus syncStatus;

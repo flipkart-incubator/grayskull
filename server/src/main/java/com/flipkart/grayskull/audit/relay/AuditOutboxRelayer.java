@@ -52,6 +52,7 @@ public class AuditOutboxRelayer {
         try {
             purgeOldSynced();
         } catch (Exception e) {
+            meterRegistry.counter("audit.relayer.purge.failures").increment();
             log.error("Audit outbox relayer purge failed", e);
         }
     }
