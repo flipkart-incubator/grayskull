@@ -42,5 +42,6 @@ public class AuditConstants {
      * Resource type for secret entities.
      */
     public static final String RESOURCE_TYPE_SECRET = "SECRET";
+    public static final String RESOURCE_TYPE_PROJECT = "PROJECT";
     
 }

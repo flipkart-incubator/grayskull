@@ -2,6 +2,7 @@ package com.flipkart.grayskull.exception;
 
 import com.flipkart.grayskull.models.dto.response.ResponseTemplate;
 import com.flipkart.grayskull.models.dto.response.Violation;
+import com.flipkart.grayskull.valuereuse.SecretValueReusedException;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 
@@ -89,6 +90,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         }
         ResponseTemplate<Void> errorResponse = ResponseTemplate.error(ex.getReason(), errorCode);
         return new ResponseEntity<>(errorResponse, ex.getStatusCode());
+    }
+
+    @ExceptionHandler(SecretValueReusedException.class)
+    public ResponseEntity<ResponseTemplate<Void>> handleSecretValueReused(SecretValueReusedException ex) {
+        return new ResponseEntity<>(
+                ResponseTemplate.error(ex.getReason(), SecretValueReusedException.ERROR_CODE),
+                HttpStatus.BAD_REQUEST);
     }
 
     /**
