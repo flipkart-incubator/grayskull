@@ -52,7 +52,7 @@ public class SecretFingerprintService {
                 IndexOperations indexOps = mongoTemplate.indexOps(SecretFingerprintEntity.class);
                 new MongoPersistentEntityIndexResolver(mongoTemplate.getConverter().getMappingContext())
                         .resolveIndexFor(SecretFingerprintEntity.class)
-                        .forEach(indexOps::createIndex);
+                        .forEach(index -> indexOps.createIndex(index));
             } catch (RuntimeException e) {
                 log.warn("Could not create the secretFingerprint index at startup: {}", e.getMessage());
             }
