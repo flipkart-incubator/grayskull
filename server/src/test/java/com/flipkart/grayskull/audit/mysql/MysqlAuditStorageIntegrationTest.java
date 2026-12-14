@@ -98,6 +98,10 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
         flushStore.commitBatch(node, batch, 2);
         assertThat(rowsOf(project)).hasSize(2);
 
+        // a smaller id arriving late must not move the checkpoint back
+        flushStore.commitBatch(node, List.of(bufferedReadAudit(node, project, 1)), 1);
+        assertThat(flushStore.lastFlushedId(node)).isEqualTo(2);
+
         flushStore.deleteCheckpoint(node);
         assertThat(flushStore.lastFlushedId(node)).isZero();
     }

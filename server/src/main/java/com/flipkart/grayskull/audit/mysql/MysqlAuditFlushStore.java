@@ -36,11 +36,7 @@ public class MysqlAuditFlushStore implements AuditFlushStore {
     @Transactional(transactionManager = MysqlAuditConfiguration.TRANSACTION_MANAGER)
     public void commitBatch(String nodeName, List<AuditEntry> entries, long maxId) {
         store.insertMissing(entries);
-        String name = CHECKPOINT_PREFIX + nodeName;
-        AuditCheckpointRow checkpoint = checkpointRepository.findById(name).orElseGet(() -> new AuditCheckpointRow(name));
-        checkpoint.setLastLogId(maxId);
-        checkpoint.setUpdatedAt(Instant.now());
-        checkpointRepository.save(checkpoint);
+        checkpointRepository.advance(CHECKPOINT_PREFIX + nodeName, maxId, Instant.now());
     }
 
     @Override
