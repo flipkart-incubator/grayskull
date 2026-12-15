@@ -1,6 +1,5 @@
 package com.flipkart.grayskull.configuration;
 
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -16,7 +15,6 @@ import org.springframework.validation.annotation.Validated;
  * <pre>
  * grayskull:
  *   audit:
- *     max-query-age-days: 180
  *     service-user-prefix: "service:"
  *     human-user-prefix: "user:"
  * </pre>
@@ -28,14 +26,6 @@ import org.springframework.validation.annotation.Validated;
 @NoArgsConstructor
 @AllArgsConstructor
 public class AuditQueryConfiguration {
-    
-    /**
-     * Maximum age (in days) of audit entries that can be queried.
-     * Prevents expensive queries on very old data.
-     * Default: 180 days (approximately 6 months).
-     */
-    @Min(value = 1, message = "Max query age must be at least 1 day")
-    private int maxQueryAgeDays = 180;
     
     /**
      * Prefix pattern to identify service/system users.

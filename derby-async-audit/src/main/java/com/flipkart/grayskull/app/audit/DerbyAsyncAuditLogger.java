@@ -3,13 +3,12 @@ package com.flipkart.grayskull.app.audit;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flipkart.grayskull.spi.AsyncAuditLogger;
+import com.flipkart.grayskull.spi.AuditFlushStore;
 import com.flipkart.grayskull.spi.models.AuditEntry;
-import com.flipkart.grayskull.spi.repositories.AuditEntryRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.*;
 import java.util.ArrayList;
@@ -26,16 +25,14 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
     private final Connection connection;
     private final ObjectMapper objectMapper;
     private final MeterRegistry meterRegistry;
-    private final AuditEntryRepository auditEntryRepository;
-    private final AuditCheckpointRepository auditCheckpointRepository;
+    private final AuditFlushStore auditFlushStore;
 
-    public DerbyAsyncAuditLogger(AuditProperties auditProperties, ObjectMapper objectMapper, MeterRegistry meterRegistry, AuditEntryRepository auditEntryRepository, AuditCheckpointRepository auditCheckpointRepository) throws SQLException {
+    public DerbyAsyncAuditLogger(AuditProperties auditProperties, ObjectMapper objectMapper, MeterRegistry meterRegistry, AuditFlushStore auditFlushStore) throws SQLException {
         this.connection = DriverManager.getConnection(auditProperties.getDerbyUrl());
         this.auditProperties = auditProperties;
         this.objectMapper = objectMapper;
         this.meterRegistry = meterRegistry;
-        this.auditEntryRepository = auditEntryRepository;
-        this.auditCheckpointRepository = auditCheckpointRepository;
+        this.auditFlushStore = auditFlushStore;
     }
 
     @PostConstruct
@@ -47,6 +44,15 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
                 throw e;
             }
         }
+
+        // Reset on every startup: a new buffer numbers its rows from 1 again, so a checkpoint left by a previous
+        // buffer would make the flush skip rows. Rows re-sent from a reused buffer are skipped as duplicates.
+        String nodeName = auditProperties.getNodeName();
+        try {
+            auditFlushStore.deleteCheckpoint(nodeName);
+        } catch (Exception e) {
+            throw new SQLException("checkpoint reset failed; audit buffer cannot initialize", e);
+        }
     }
 
     @PreDestroy
@@ -54,6 +60,10 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
         connection.close();
     }
 
+    /**
+     * Buffers a read audit. The audit id it was created with is stored with it, so every later flush of this
+     * row sends the same id and the audit store skips the copies it already has.
+     */
     @Override
     public void log(AuditEntry auditEntry) {
         try (PreparedStatement statement = connection.prepareStatement("INSERT INTO audits (event) VALUES (?)")) {
@@ -69,10 +79,16 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
         }
     }
 
-    @Transactional
+    /**
+     * Flushes one batch of buffered entries to the {@link AuditFlushStore}. The store saves the entries and the
+     * node checkpoint atomically; the rows are deleted from Derby only after that succeeds, so a crash in between
+     * only re-sends rows, which the store skips as duplicates.
+     *
+     * @return number of entries flushed; 0 when the buffer is empty
+     */
     public int commitBatchToDb() throws SQLException, JsonProcessingException {
-        AuditCheckpoint auditCheckpoint = auditCheckpointRepository.findByNodeName(auditProperties.getNodeName()).orElseGet(() -> new AuditCheckpoint(auditProperties.getNodeName()));
-        long maxId = auditCheckpoint.getLogId();
+        String nodeName = auditProperties.getNodeName();
+        long maxId = auditFlushStore.lastFlushedId(nodeName);
         log.info("fetching {} audit entries from checkpoint {}", auditProperties.getBatchSize(), maxId);
         List<AuditEntry> auditEntries = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement("SELECT id, event FROM audits WHERE id > ? ORDER BY id FETCH FIRST ? ROWS ONLY")) {
@@ -84,15 +100,13 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
                 maxId = resultSet.getLong(1);
                 String eventSting = resultSet.getString(2);
                 AuditEntry auditEntry = objectMapper.readValue(eventSting, AuditEntry.class);
-                auditEntry.getMetadata().put("logId", auditProperties.getNodeName() + "." + maxId + "." + auditEntry.getTimestamp());
+                auditEntry.getMetadata().put("logId", nodeName + "." + maxId + "." + auditEntry.getTimestamp());
                 auditEntries.add(auditEntry);
             }
         }
         log.info("found {} entries. storing them to db. current checkpoint is {}", auditEntries.size(), maxId);
         if (!auditEntries.isEmpty()) {
-            auditEntryRepository.saveAll(auditEntries);
-            auditCheckpoint.setLogId(maxId);
-            auditCheckpointRepository.save(auditCheckpoint);
+            auditFlushStore.commitBatch(nodeName, auditEntries, maxId);
             try (PreparedStatement statement = connection.prepareStatement("DELETE FROM audits WHERE id <= ?")) {
                 statement.setLong(1, maxId);
                 statement.execute();

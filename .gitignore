@@ -31,3 +31,7 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Derby/Runtime ###
+derby.log
+.DS_Store

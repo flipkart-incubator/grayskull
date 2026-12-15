@@ -1,4 +1,7 @@
 spring:
+  # creates the audit tables in the test MySQL container
+  flyway:
+    locations: classpath:db/audit
   data:
     mongodb:
       database: grayskull-test
@@ -10,7 +13,6 @@ grayskull:
   audit:
     service-user-prefix: "service:"
     human-user-prefix: "user:"
-    max-query-age-days: 180
 
 audit:
   derby-directory: /tmp/derby-test

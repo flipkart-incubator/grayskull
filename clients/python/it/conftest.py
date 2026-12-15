@@ -32,6 +32,8 @@ import pytest
 from it_support import ADMIN, REPO_ROOT
 
 MONGO_IMAGE = os.environ.get("GRAYSKULL_IT_MONGO_IMAGE", "mongo:7.0")
+MYSQL_IMAGE = os.environ.get("GRAYSKULL_IT_MYSQL_IMAGE", "mysql:8.0")
+AUDIT_DDL_DIR = REPO_ROOT / "server" / "src" / "main" / "resources" / "db" / "audit"
 JAVA_IMAGE = os.environ.get("GRAYSKULL_IT_JAVA_IMAGE", "eclipse-temurin:21-jre")
 SERVER_START_TIMEOUT = float(os.environ.get("GRAYSKULL_IT_START_TIMEOUT", "240"))
 
@@ -184,6 +186,33 @@ def _start_mongo(network):
     raise RuntimeError(f"MongoDB replica set did not become primary: {output!r}")
 
 
+def _start_mysql(network):
+    """MySQL for the audit store; the server does not create the tables, so the DDL is applied here."""
+    from testcontainers.core.container import DockerContainer
+
+    mysql = (DockerContainer(MYSQL_IMAGE)
+             .with_network(network)
+             .with_network_aliases("mysql")
+             .with_env("MYSQL_ROOT_PASSWORD", "root")
+             .with_env("MYSQL_DATABASE", "grayskull_audit"))
+    mysql.start()
+    deadline = time.monotonic() + 120
+    output = b""
+    while time.monotonic() < deadline:
+        # the image restarts mysqld once after initialising; wait until it answers over TCP, not just the init socket
+        code, output = mysql.exec(["mysql", "-h127.0.0.1", "-uroot", "-proot", "grayskull_audit", "-e", "select 1"])
+        if code == 0:
+            for ddl in sorted(AUDIT_DDL_DIR.glob("V*.sql")):
+                code, output = mysql.exec(["sh", "-c", f"mysql -uroot -proot grayskull_audit <<'SQL'\n{ddl.read_text()}\nSQL"])
+                if code != 0:
+                    mysql.stop()
+                    raise RuntimeError(f"could not apply {ddl.name}: {output!r}")
+            return mysql
+        time.sleep(2)
+    mysql.stop()
+    raise RuntimeError(f"MySQL did not become ready: {output!r}")
+
+
 def _start_server(network, jar: Path):
     from testcontainers.core.container import DockerContainer
 
@@ -192,6 +221,9 @@ def _start_server(network, jar: Path):
               .with_volume_mapping(str(jar.resolve()), "/app/server.jar", "ro")
               .with_env("SPRING_DATA_MONGODB_URI", "mongodb://mongo:27017/grayskull-it?replicaSet=rs0")
               .with_env("SPRING_DATA_MONGODB_DATABASE", "grayskull-it")
+              .with_env("SPRING_DATASOURCE_URL", "jdbc:mysql://mysql:3306/grayskull_audit?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true")
+              .with_env("SPRING_DATASOURCE_USERNAME", "root")
+              .with_env("SPRING_DATASOURCE_PASSWORD", "root")
               .with_env("AUDIT_DERBY_DIRECTORY", "/tmp/derby")
               .with_exposed_ports(8080)
               .with_command("java -jar /app/server.jar"))
@@ -217,7 +249,7 @@ def _start_server(network, jar: Path):
 
 @pytest.fixture(scope="session")
 def grayskull_url():
-    """Base URL of a running Grayskull server backed by MongoDB."""
+    """Base URL of a running Grayskull server backed by MongoDB and MySQL."""
     external = os.environ.get("GRAYSKULL_IT_SERVER_URL")  # reuse a server you started yourself
     if external:
         yield external.rstrip("/")
@@ -230,11 +262,15 @@ def grayskull_url():
     with Network() as network:
         mongo = _start_mongo(network)
         try:
-            server, url = _start_server(network, jar)
+            mysql = _start_mysql(network)
             try:
-                yield url
+                server, url = _start_server(network, jar)
+                try:
+                    yield url
+                finally:
+                    server.stop()
             finally:
-                server.stop()
+                mysql.stop()
         finally:
             mongo.stop()
 
