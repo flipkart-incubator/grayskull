@@ -38,13 +38,13 @@ public class MysqlAuditStore {
      * Longest an audit API query may run. Reads are index range scans, so this only stops filter combinations (or very
      * deep offsets) that would walk a large part of an index; the caller is asked to narrow the query instead.
      */
-    private static final int QUERY_TIMEOUT_MS = 5_000;
+    static final int QUERY_TIMEOUT_MS = 5_000;
 
     /**
-     * Server-side limit: MySQL stops the statement itself, so it does not keep running after the client gives up.
-     * The JDBC timeout (whole seconds, enforced by the driver) is one second longer and only a backstop.
+     * MySQL enforces {@link #QUERY_TIMEOUT_MS} itself (see {@link MaxExecutionTimeInspector}), so a slow statement does
+     * not keep running after the client gives up. The JDBC timeout (whole seconds, enforced by the driver) is one
+     * second longer and only a backstop.
      */
-    private static final String MAX_EXECUTION_TIME_HINT = "MAX_EXECUTION_TIME(" + QUERY_TIMEOUT_MS + ")";
     private static final int JDBC_TIMEOUT_MS = QUERY_TIMEOUT_MS + 1_000;
 
     /** MySQL error "Query execution was interrupted, maximum statement execution time exceeded". */
@@ -138,7 +138,6 @@ public class MysqlAuditStore {
     }
 
     private static <R, T> T withTimeout(TypedQuery<R> query, Function<TypedQuery<R>, T> execute) {
-        query.unwrap(org.hibernate.query.Query.class).addQueryHint(MAX_EXECUTION_TIME_HINT);
         try {
             return execute.apply(query.setHint(QUERY_TIMEOUT_HINT, JDBC_TIMEOUT_MS));
         } catch (QueryTimeoutException e) {

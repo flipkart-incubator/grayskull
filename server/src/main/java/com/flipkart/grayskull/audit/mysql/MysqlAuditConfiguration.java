@@ -49,6 +49,7 @@ public class MysqlAuditConfiguration {
                 .properties(Map.of(
                         // the tables are created outside the application (DDL in classpath:db/audit)
                         "hibernate.hbm2ddl.auto", "none",
+                        "hibernate.session_factory.statement_inspector", new MaxExecutionTimeInspector(MysqlAuditStore.QUERY_TIMEOUT_MS),
                         "hibernate.jdbc.batch_size", properties.getInsertBatchSize(),
                         "hibernate.order_inserts", true,
                         "hibernate.jdbc.time_zone", "UTC"))
