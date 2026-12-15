@@ -8,6 +8,7 @@ import com.flipkart.grayskull.mappers.AuditEntryRowMapper;
 import com.flipkart.grayskull.spi.models.AuditEntry;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.QueryTimeoutException;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -17,6 +18,7 @@ import jakarta.persistence.criteria.Root;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.SQLException;
 import java.util.*;
 import java.util.function.Function;
 
@@ -37,6 +39,16 @@ public class MysqlAuditStore {
      * deep offsets) that would walk a large part of an index; the caller is asked to narrow the query instead.
      */
     private static final int QUERY_TIMEOUT_MS = 5_000;
+
+    /**
+     * Server-side limit: MySQL stops the statement itself, so it does not keep running after the client gives up.
+     * The JDBC timeout (whole seconds, enforced by the driver) is one second longer and only a backstop.
+     */
+    private static final String MAX_EXECUTION_TIME_HINT = "MAX_EXECUTION_TIME(" + QUERY_TIMEOUT_MS + ")";
+    private static final int JDBC_TIMEOUT_MS = QUERY_TIMEOUT_MS + 1_000;
+
+    /** MySQL error "Query execution was interrupted, maximum statement execution time exceeded". */
+    private static final int ER_QUERY_TIMEOUT = 3024;
 
     private final AuditEntryRowRepository repository;
     private final AuditQueryConfiguration auditConfig;
@@ -126,12 +138,31 @@ public class MysqlAuditStore {
     }
 
     private static <R, T> T withTimeout(TypedQuery<R> query, Function<TypedQuery<R>, T> execute) {
+        query.unwrap(org.hibernate.query.Query.class).addQueryHint(MAX_EXECUTION_TIME_HINT);
         try {
-            return execute.apply(query.setHint(QUERY_TIMEOUT_HINT, QUERY_TIMEOUT_MS));
+            return execute.apply(query.setHint(QUERY_TIMEOUT_HINT, JDBC_TIMEOUT_MS));
         } catch (QueryTimeoutException e) {
-            // not IllegalArgumentException: the @Repository adapter would translate that into a 500
-            throw new BadRequestException("Audit query took too long; narrow it with afterTimestamp or a more specific filter.");
+            throw queryTooSlow();
+        } catch (PersistenceException e) {
+            if (isMaxExecutionTimeExceeded(e)) {
+                throw queryTooSlow();
+            }
+            throw e;
         }
+    }
+
+    // not IllegalArgumentException: the @Repository adapter would translate that into a 500
+    private static BadRequestException queryTooSlow() {
+        return new BadRequestException("Audit query took too long; narrow it with afterTimestamp or a more specific filter.");
+    }
+
+    private static boolean isMaxExecutionTimeExceeded(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SQLException sql && sql.getErrorCode() == ER_QUERY_TIMEOUT) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String userType(String userId) {
