@@ -5,6 +5,7 @@ import com.flipkart.grayskull.audit.AuditConstants;
 import com.flipkart.grayskull.spi.AuditMetadataEnhancer;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
+import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.*;
 import com.flipkart.grayskull.spi.MetadataValidator;
@@ -112,6 +113,17 @@ public class SecretController {
             @Valid @RequestBody UpgradeSecretDataRequest request) {
         UpgradeSecretDataResponse response = secretService.upgradeSecretData(projectId, secretName, request);
         return ResponseTemplate.success(response, "Successfully upgraded secret data.");
+    }
+
+    @Operation(summary = "Rolls a secret back to an existing, older data version without creating a new version. Its an Admin API.")
+    @PostMapping("/{secretName}/rollback")
+    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.rollback')")
+    public ResponseTemplate<RollbackSecretResponse> rollbackSecret(
+            @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
+            @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName,
+            @Valid @RequestBody RollbackSecretRequest request) {
+        RollbackSecretResponse response = secretService.rollbackSecret(projectId, secretName, request);
+        return ResponseTemplate.success(response, "Successfully rolled back secret.");
     }
 
     @Operation(summary = "Disables a secret, marking it as soft-deleted. If destroy is true, hard deletes the secret.")
