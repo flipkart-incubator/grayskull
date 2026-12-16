@@ -4,9 +4,12 @@ import com.flipkart.grayskull.configuration.KmsConfig;
 import com.flipkart.grayskull.exception.BadRequestException;
 import com.flipkart.grayskull.exception.NotFoundException;
 import com.flipkart.grayskull.mappers.SecretMapper;
+import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
 import com.flipkart.grayskull.models.dto.request.SecretVersionEntry;
+import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.BatchGetSecretsResponse;
 import com.flipkart.grayskull.models.dto.response.BatchSecretItem;
+import com.flipkart.grayskull.models.dto.response.RollbackSecretResponse;
 import com.flipkart.grayskull.models.dto.response.SecretDataResponse;
 import com.flipkart.grayskull.service.utils.AuthnUtil;
 import com.flipkart.grayskull.service.utils.SecretEncryptionUtil;
@@ -19,6 +22,7 @@ import com.flipkart.grayskull.spi.repositories.SecretRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.OptimisticLockingFailureException;
 
 import java.util.List;
 import java.util.Map;
@@ -268,5 +272,114 @@ class SecretServiceImplTest {
             verify(secretEncryptionUtil, times(1)).decryptSecretData(any());
             verify(secretDataRepository, never()).getBySecretIdAndDataVersion(eq("s1"), anyLong());
         }
+    }
+
+    @Nested
+    @DisplayName("rollbackSecret")
+    class RollbackSecretTest {
+
+        private Secret activeSecret(String provider, int currentVersion) {
+            Secret secret = Secret.builder().id("s1").projectId("proj").name("db-pass")
+                    .provider(provider).currentDataVersion(currentVersion).state(LifecycleState.ACTIVE).build();
+            when(secretRepository.findByProjectIdAndNameAndState("proj", "db-pass", LifecycleState.ACTIVE))
+                    .thenReturn(Optional.of(secret));
+            return secret;
+        }
+
+        @Test
+        @DisplayName("Should repoint currentDataVersion without touching secret data")
+        void shouldRollback() {
+            Secret secret = activeSecret("SELF", 3);
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
+                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).build()));
+            when(authnUtil.getCurrentUsername()).thenReturn("admin");
+
+            RollbackSecretResponse response = secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(2));
+
+            assertThat(response).isEqualTo(new RollbackSecretResponse("db-pass", 3, 2));
+            assertThat(secret.getCurrentDataVersion()).isEqualTo(2);
+            assertThat(secret.getUpdatedBy()).isEqualTo("admin");
+            verify(secretRepository).save(secret);
+            verify(secretDataRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("Should roll back secrets of any provider")
+        void shouldRollbackNonSelfProvider() {
+            Secret secret = activeSecret("AUTHN", 3);
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
+                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).build()));
+
+            assertThat(secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(2)).getCurrentVersion())
+                    .isEqualTo(2);
+            verify(secretRepository).save(secret);
+        }
+
+        @Test
+        @DisplayName("Should return 400 when target is not lower than current")
+        void shouldRejectTargetNotLowerThanCurrent() {
+            activeSecret("SELF", 3);
+
+            assertThatThrownBy(() -> secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(3)))
+                    .isInstanceOf(BadRequestException.class);
+            verify(secretRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("Should return 404 when target version does not exist")
+        void shouldRejectMissingTargetVersion() {
+            activeSecret("SELF", 3);
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 1L)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(1)))
+                    .isInstanceOf(NotFoundException.class);
+            verify(secretRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("Should propagate optimistic-lock conflicts")
+        void shouldPropagateOptimisticLockFailure() {
+            Secret secret = activeSecret("SELF", 3);
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
+                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).build()));
+            when(secretRepository.save(secret)).thenThrow(new OptimisticLockingFailureException("conflict"));
+
+            assertThatThrownBy(() -> secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(2)))
+                    .isInstanceOf(OptimisticLockingFailureException.class);
+        }
+    }
+
+    @Test
+    @DisplayName("upgradeSecretData should use highestExistingVersion + 1 after a rollback")
+    void upgradeSecretData_shouldSkipPastHighestVersion() {
+        Secret secret = Secret.builder().id("s1").projectId("proj").name("db-pass")
+                .currentDataVersion(2).state(LifecycleState.ACTIVE).build();
+        when(secretRepository.findByProjectIdAndNameAndState("proj", "db-pass", LifecycleState.ACTIVE))
+                .thenReturn(Optional.of(secret));
+        when(projectRepository.findById("proj")).thenReturn(Optional.of(
+                com.flipkart.grayskull.entities.ProjectEntity.builder().id("proj").kmsKeyId("k").build()));
+        when(secretDataRepository.getBySecretIdAndDataVersion("s1", 3L))
+                .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(3).build()));
+        UpgradeSecretDataRequest request = new UpgradeSecretDataRequest("pub", "priv");
+        when(secretMapper.upgradeRequestToSecretData(request, secret, 4)).thenReturn(com.flipkart.grayskull.entities.SecretDataEntity.builder().build());
+
+        assertThat(secretService.upgradeSecretData("proj", "db-pass", request).getDataVersion()).isEqualTo(4);
+        assertThat(secret.getCurrentDataVersion()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("batchGetSecrets should return the rolled-back value to clients holding a newer version")
+    void batchGetSecrets_shouldReturnRolledBackVersion() {
+        Secret secret = Secret.builder().id("s1").projectId("proj").name("db-pass").currentDataVersion(2).build();
+        SecretData secretData = SecretData.builder().secretId("s1").dataVersion(2).build();
+        when(secretRepository.findActiveByProjectAndNames(Map.of("proj", List.of("db-pass")))).thenReturn(List.of(secret));
+        when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L)).thenReturn(Optional.of(secretData));
+        when(secretMapper.toBatchSecretItem(secret, secretData))
+                .thenReturn(BatchSecretItem.builder().projectId("proj").secretName("db-pass").dataVersion(2).build());
+
+        BatchGetSecretsResponse response = secretService.batchGetSecrets(List.of(new SecretVersionEntry("proj", "db-pass", 3)));
+
+        assertThat(response.getUpdatedCount()).isEqualTo(1);
+        assertThat(response.getUpdatedSecrets().get(0).getDataVersion()).isEqualTo(2);
     }
 }

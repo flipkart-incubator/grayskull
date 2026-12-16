@@ -2,10 +2,12 @@ package com.flipkart.grayskull.service.interfaces;
 
 import com.flipkart.grayskull.models.dto.request.SecretVersionEntry;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
+import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.BatchGetSecretsResponse;
 import com.flipkart.grayskull.models.dto.response.SecretResponse;
 import com.flipkart.grayskull.models.dto.response.ListSecretsResponse;
+import com.flipkart.grayskull.models.dto.response.RollbackSecretResponse;
 import com.flipkart.grayskull.models.dto.response.SecretDataResponse;
 import com.flipkart.grayskull.models.dto.response.SecretDataVersionResponse;
 import com.flipkart.grayskull.models.dto.response.SecretMetadata;
@@ -68,6 +70,17 @@ public interface SecretService {
      * @return An {@link UpgradeSecretDataResponse} with the new data version.
      */
     UpgradeSecretDataResponse upgradeSecretData(String projectId, String secretName, UpgradeSecretDataRequest request);
+
+    /**
+     * Rolls a secret back to an existing, older data version by repointing its current data version.
+     * No secret data is created, modified or deleted.
+     *
+     * @param projectId  The ID of the project.
+     * @param secretName The name of the secret to roll back.
+     * @param request    The request containing the target version.
+     * @return A {@link RollbackSecretResponse} with the previous and current versions.
+     */
+    RollbackSecretResponse rollbackSecret(String projectId, String secretName, RollbackSecretRequest request);
 
     /**
      * Disables a secret, marking it as soft-deleted.

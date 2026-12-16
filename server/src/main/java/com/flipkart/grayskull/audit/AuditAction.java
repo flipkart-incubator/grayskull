@@ -22,6 +22,10 @@ public enum AuditAction {
      */
     UPGRADE_SECRET_DATA,
     /**
+     * Represents rolling a secret back to an existing, older data version.
+     */
+    ROLLBACK_SECRET_DATA,
+    /**
      * Represents the deletion of a secret.
      */
     DELETE_SECRET,
