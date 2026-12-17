@@ -15,7 +15,8 @@ public class RollbackSecretRequest {
 
     /**
      * The existing data version to make current. Must be lower than the secret's current data version.
+     * If omitted, the secret is rolled back to the version just before the current one.
      */
     @Min(1)
-    private int targetVersion;
+    private Integer targetVersion;
 }

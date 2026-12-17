@@ -95,10 +95,26 @@ class SecretRollbackIntegrationTest extends BaseIntegrationTest {
         final String secretName = "db-pass";
         createWithThreeVersions(projectId, secretName);
 
-        performRollback(projectId, secretName, "{}", ADMIN_USER).andExpect(status().isBadRequest());
         performRollback(projectId, secretName, "{\"targetVersion\":0}", ADMIN_USER).andExpect(status().isBadRequest());
         performRollback(projectId, secretName, "{\"targetVersion\":3}", ADMIN_USER).andExpect(status().isBadRequest());
         performRollback(projectId, secretName, "{\"targetVersion\":4}", ADMIN_USER).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void shouldRollbackToPreviousVersionWhenTargetVersionOmitted() throws Exception {
+        final String projectId = "project-rollback-default";
+        final String secretName = "db-pass";
+        createWithThreeVersions(projectId, secretName);
+
+        performRollback(projectId, secretName, "{}", ADMIN_USER)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.previousVersion").value(3))
+                .andExpect(jsonPath("$.data.currentVersion").value(2));
+        mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/rollback", projectId, secretName)
+                        .with(user(ADMIN_USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.currentVersion").value(1));
+        performRollback(projectId, secretName, "{}", ADMIN_USER).andExpect(status().isBadRequest());
     }
 
     @Test

@@ -290,7 +290,8 @@ public class SecretServiceImpl implements SecretService {
      *
      * @param projectId  The ID of the project.
      * @param secretName The name of the secret to roll back.
-     * @param request    The request containing the target version.
+     * @param request    The request containing the target version; if it or its target version is null,
+     *                   the secret is rolled back to the version just before the current one.
      * @return A {@link RollbackSecretResponse} with the previous and current versions.
      */
     @Override
@@ -300,7 +301,11 @@ public class SecretServiceImpl implements SecretService {
         Secret secret = findActiveSecretOrThrow(projectId, secretName);
 
         int previousVersion = secret.getCurrentDataVersion();
-        int targetVersion = request.getTargetVersion();
+        Integer requestedVersion = request == null ? null : request.getTargetVersion();
+        int targetVersion = requestedVersion == null ? previousVersion - 1 : requestedVersion;
+        if (targetVersion < 1) {
+            throw new BadRequestException("No older version to roll back to; current version is " + previousVersion);
+        }
         if (targetVersion >= previousVersion) {
             throw new BadRequestException("targetVersion must be lower than the current version " + previousVersion);
         }

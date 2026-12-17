@@ -314,6 +314,31 @@ class SecretServiceImplTest {
         }
 
         @Test
+        @DisplayName("Should roll back to the previous version when targetVersion is omitted")
+        void shouldDefaultToPreviousVersion() {
+            Secret secret = activeSecret("SELF", 3);
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
+                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).build()));
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 1L))
+                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(1).build()));
+
+            assertThat(secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(null)))
+                    .isEqualTo(new RollbackSecretResponse("db-pass", 3, 2));
+            assertThat(secretService.rollbackSecret("proj", "db-pass", null).getCurrentVersion()).isEqualTo(1);
+            assertThat(secret.getCurrentDataVersion()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("Should return 400 when targetVersion is omitted and the secret is on version 1")
+        void shouldRejectDefaultRollbackFromFirstVersion() {
+            activeSecret("SELF", 1);
+
+            assertThatThrownBy(() -> secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(null)))
+                    .isInstanceOf(BadRequestException.class);
+            verify(secretRepository, never()).save(any());
+        }
+
+        @Test
         @DisplayName("Should return 400 when target is not lower than current")
         void shouldRejectTargetNotLowerThanCurrent() {
             activeSecret("SELF", 3);

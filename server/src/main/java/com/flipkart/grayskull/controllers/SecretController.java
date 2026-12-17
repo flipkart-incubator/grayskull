@@ -119,13 +119,14 @@ public class SecretController {
         return ResponseTemplate.success(response, "Successfully upgraded secret data.");
     }
 
-    @Operation(summary = "Rolls a secret back to an existing, older data version without creating a new version. Its an Admin API.")
+    @Operation(summary = "Rolls a secret back to an existing, older data version without creating a new version. "
+            + "If targetVersion is omitted, rolls back to the version just before the current one.")
     @PostMapping("/{secretName}/rollback")
     @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.rollback')")
     public ResponseTemplate<RollbackSecretResponse> rollbackSecret(
             @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
             @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName,
-            @Valid @RequestBody RollbackSecretRequest request) {
+            @Valid @RequestBody(required = false) RollbackSecretRequest request) {
         RollbackSecretResponse response = secretService.rollbackSecret(projectId, secretName, request);
         return ResponseTemplate.success(response, "Successfully rolled back secret.");
     }
