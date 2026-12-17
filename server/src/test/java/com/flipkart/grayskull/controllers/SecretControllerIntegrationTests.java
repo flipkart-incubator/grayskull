@@ -558,8 +558,145 @@ class SecretControllerIntegrationTests extends BaseIntegrationTest {
     }
 
     /**
+     * Tests covering listing deactivated secrets and reactivating them.
+     */
+    @Nested
+    class ReactivationTests {
+
+        private org.springframework.test.web.servlet.ResultActions performReactivate(String projectId, String secretName, String username) throws Exception {
+            return mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/reactivate", projectId, secretName)
+                    .with(user(username)));
+        }
+
+        @Test
+        void shouldListDisabledSecretsAndReactivate() throws Exception {
+            final String projectId = "project-reactivate";
+            final String secretName = "reactivatable";
+            performCreateSecret(projectId, secretName, "v1", ADMIN_USER).andExpect(status().isOk());
+            performUpgradeSecret(projectId, secretName, "v2", ADMIN_USER).andExpect(status().isOk());
+            performCreateSecret(projectId, "still-active", "x", ADMIN_USER).andExpect(status().isOk());
+            performDeleteSecret(projectId, secretName, ADMIN_USER).andExpect(status().isOk());
+
+            performListSecrets(projectId, ADMIN_USER)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(1))
+                    .andExpect(jsonPath("$.data.secrets[0].name").value("still-active"));
+            performListSecrets(projectId, ADMIN_USER, "state=DISABLED")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(1))
+                    .andExpect(jsonPath("$.data.secrets[0].name").value(secretName))
+                    .andExpect(jsonPath("$.data.secrets[0].state").value("DISABLED"));
+
+            performReactivate(projectId, secretName, ADMIN_USER)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.message").value("Successfully reactivated secret."))
+                    .andExpect(jsonPath("$.data.name").value(secretName))
+                    .andExpect(jsonPath("$.data.state").value("ACTIVE"))
+                    .andExpect(jsonPath("$.data.currentDataVersion").value(2));
+
+            performReadSecretValue(projectId, secretName, ADMIN_USER)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.privatePart").value("v2"));
+            performListSecrets(projectId, ADMIN_USER, "state=DISABLED")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(0));
+            mockMvc.perform(get("/v1/audit/projects/{projectId}?action=REACTIVATE_SECRET", projectId).with(user(ADMIN_USER)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.entries[0].resourceName").value(secretName));
+        }
+
+        @Test
+        void shouldReturnConflictWhenReactivatingActiveSecret() throws Exception {
+            final String projectId = "project-reactivate-active";
+            performCreateSecret(projectId, "active", "v1", ADMIN_USER).andExpect(status().isOk());
+
+            performReactivate(projectId, "active", ADMIN_USER)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("CONFLICT"));
+        }
+
+        @Test
+        void nonAdminsCannotReactivateOrListDisabledSecrets() throws Exception {
+            final String secretName = "reactivate-auth";
+            performCreateSecret(TEST_PROJECT, secretName, "v1", ADMIN_USER).andExpect(status().isOk());
+            performDeleteSecret(TEST_PROJECT, secretName, ADMIN_USER).andExpect(status().isOk());
+
+            performReactivate(TEST_PROJECT, secretName, EDITOR_USER).andExpect(status().isForbidden());
+            performListSecrets(TEST_PROJECT, EDITOR_USER, "state=DISABLED").andExpect(status().isForbidden());
+            performListSecrets(TEST_PROJECT, EDITOR_USER).andExpect(status().isOk());
+        }
+
+        @Test
+        void shouldReturnBadRequestForUnknownState() throws Exception {
+            performListSecrets("project-reactivate", ADMIN_USER, "state=BOGUS")
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    /**
      * Tests covering web-layer exceptions handled by the GlobalExceptionHandler.
      */
+    @Nested
+    class ProviderMetaUpdateTests {
+
+        private org.springframework.test.web.servlet.ResultActions performUpdateProviderMeta(String projectId, String secretName, String body, String username) throws Exception {
+            return mockMvc.perform(patch("/v1/projects/{projectId}/secrets/{secretName}/providerMeta", projectId, secretName)
+                    .with(user(username))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content(body));
+        }
+
+        @Test
+        void adminCanMergeProviderMeta() throws Exception {
+            final String projectId = "project-provider-meta";
+            final String secretName = "meta-secret";
+            performCreateSecret(projectId, secretName, "value", ADMIN_USER).andExpect(status().isOk());
+
+            performUpdateProviderMeta(projectId, secretName, "{\"providerMeta\":{\"team\":\"payments\"}}", ADMIN_USER)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.message").value("Successfully updated provider metadata."))
+                    .andExpect(jsonPath("$.data.providerMeta.team").value("payments"))
+                    .andExpect(jsonPath("$.data.metadataVersion").value(2))
+                    .andExpect(jsonPath("$.data.updatedBy").value(ADMIN_USER))
+                    .andExpect(jsonPath("$.data.updatedTime").exists());
+
+            performUpdateProviderMeta(projectId, secretName, "{\"providerMeta\":{\"team\":null,\"owner\":\"o1\"}}", ADMIN_USER)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.providerMeta.team").doesNotExist())
+                    .andExpect(jsonPath("$.data.providerMeta.owner").value("o1"))
+                    .andExpect(jsonPath("$.data.metadataVersion").value(3));
+
+            performReadSecretMetadata(projectId, secretName, ADMIN_USER)
+                    .andExpect(jsonPath("$.data.providerMeta.owner").value("o1"))
+                    .andExpect(jsonPath("$.data.metadataVersion").value(3));
+        }
+
+        @Test
+        void editorWithoutUpdateMetadataPermissionIsForbidden() throws Exception {
+            final String secretName = "meta-secret-editor";
+            performCreateSecret(TEST_PROJECT, secretName, "value", ADMIN_USER).andExpect(status().isOk());
+
+            performUpdateProviderMeta(TEST_PROJECT, secretName, "{\"providerMeta\":{\"team\":\"x\"}}", EDITOR_USER)
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void missingSecretReturnsNotFound() throws Exception {
+            performCreateSecret("project-provider-meta-404", "exists", "value", ADMIN_USER).andExpect(status().isOk());
+
+            performUpdateProviderMeta("project-provider-meta-404", "does-not-exist", "{\"providerMeta\":{\"team\":\"x\"}}", ADMIN_USER)
+                    .andExpect(status().isNotFound());
+        }
+
+        @Test
+        void emptyProviderMetaReturnsBadRequest() throws Exception {
+            performCreateSecret("project-provider-meta-400", "s", "value", ADMIN_USER).andExpect(status().isOk());
+
+            performUpdateProviderMeta("project-provider-meta-400", "s", "{\"providerMeta\":{}}", ADMIN_USER)
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
     @Nested
     class WebLayerExceptionTests {
 
