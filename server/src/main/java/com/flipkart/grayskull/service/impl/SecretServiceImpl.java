@@ -13,6 +13,7 @@ import com.flipkart.grayskull.spi.models.Secret;
 import com.flipkart.grayskull.spi.models.SecretData;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
 import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
+import com.flipkart.grayskull.models.dto.request.UpdateProviderMetaRequest;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.BatchGetSecretsResponse;
 import com.flipkart.grayskull.models.dto.response.BatchSecretItem;
@@ -22,7 +23,9 @@ import com.flipkart.grayskull.models.dto.response.RollbackSecretResponse;
 import com.flipkart.grayskull.models.dto.response.SecretDataResponse;
 import com.flipkart.grayskull.models.dto.response.SecretDataVersionResponse;
 import com.flipkart.grayskull.models.dto.response.SecretMetadata;
+import com.flipkart.grayskull.models.dto.response.UpdateProviderMetaResponse;
 import com.flipkart.grayskull.models.dto.response.UpgradeSecretDataResponse;
+import com.flipkart.grayskull.spi.MetadataValidator;
 import com.flipkart.grayskull.spi.models.enums.LifecycleState;
 import com.flipkart.grayskull.spi.repositories.ProjectRepository;
 import com.flipkart.grayskull.spi.repositories.SecretDataRepository;
@@ -56,6 +59,7 @@ public class SecretServiceImpl implements SecretService {
     private final KmsConfig kmsConfig;
     private final ProjectRepository projectRepository;
     private final AuthnUtil authnUtil;
+    private final List<MetadataValidator> metadataValidators;
 
     /**
      * Lists secrets for a given project with pagination.
@@ -250,6 +254,34 @@ public class SecretServiceImpl implements SecretService {
         response.setCreatedBy(secret.getCreatedBy());
         response.setUpdatedBy(secret.getUpdatedBy());
         return response;
+    }
+
+    @Override
+    @Transactional
+    @Audit(action = AuditAction.UPDATE_METADATA)
+    public UpdateProviderMetaResponse updateProviderMeta(String projectId, String secretName,
+            UpdateProviderMetaRequest request) {
+        Secret secret = findActiveSecretOrThrow(projectId, secretName);
+
+        Map<String, Object> existing = secret.getProviderMeta() == null ? Map.of() : secret.getProviderMeta();
+        Map<String, Object> merged = new HashMap<>(existing);
+        request.getProviderMeta().forEach((key, value) -> {
+            if (value == null) {
+                merged.remove(key);
+            } else {
+                merged.put(key, value);
+            }
+        });
+
+        metadataValidators.forEach(validator -> validator.validateMetadataUpdate(secret.getProvider(), existing, merged));
+
+        secret.setProviderMeta(merged);
+        secret.setMetadataVersion(Optional.ofNullable(secret.getMetadataVersion()).orElse(0) + 1);
+        secret.setUpdatedBy(authnUtil.getCurrentUsername());
+        Secret saved = secretRepository.save(secret); // May throw OptimisticLockingFailureException -> 409
+
+        return new UpdateProviderMetaResponse(saved.getProviderMeta(), saved.getMetadataVersion(),
+                saved.getUpdatedTime(), saved.getUpdatedBy());
     }
 
     /**

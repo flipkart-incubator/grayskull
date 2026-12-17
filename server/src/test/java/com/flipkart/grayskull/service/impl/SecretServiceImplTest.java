@@ -7,6 +7,9 @@ import com.flipkart.grayskull.mappers.SecretMapper;
 import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
 import com.flipkart.grayskull.models.dto.request.SecretVersionEntry;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
+import com.flipkart.grayskull.models.dto.request.UpdateProviderMetaRequest;
+import com.flipkart.grayskull.models.dto.response.UpdateProviderMetaResponse;
+import com.flipkart.grayskull.spi.MetadataValidator;
 import com.flipkart.grayskull.models.dto.response.BatchGetSecretsResponse;
 import com.flipkart.grayskull.models.dto.response.BatchSecretItem;
 import com.flipkart.grayskull.models.dto.response.RollbackSecretResponse;
@@ -24,6 +27,9 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.OptimisticLockingFailureException;
 
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -46,8 +52,10 @@ class SecretServiceImplTest {
     private final KmsConfig kmsConfig = mock();
     private final ProjectRepository projectRepository = mock();
     private final AuthnUtil authnUtil = mock();
+    private final MetadataValidator metadataValidator = mock();
+    private final List<MetadataValidator> metadataValidators = List.of(metadataValidator);
 
-    private final SecretServiceImpl secretService = new SecretServiceImpl(secretRepository, secretDataRepository, secretMapper, secretEncryptionUtil, kmsConfig, projectRepository, authnUtil);
+    private final SecretServiceImpl secretService = new SecretServiceImpl(secretRepository, secretDataRepository, secretMapper, secretEncryptionUtil, kmsConfig, projectRepository, authnUtil, metadataValidators);
 
     @Test
     @DisplayName("destroySecret should throw NotFoundException when secret does not exist")
@@ -381,5 +389,61 @@ class SecretServiceImplTest {
 
         assertThat(response.getUpdatedCount()).isEqualTo(1);
         assertThat(response.getUpdatedSecrets().get(0).getDataVersion()).isEqualTo(2);
+    }
+
+    @Nested
+    @DisplayName("updateProviderMeta")
+    class UpdateProviderMetaTests {
+
+        private Secret activeSecret(Map<String, Object> providerMeta) {
+            return Secret.builder().id("s1").projectId("p").name("n").provider("prov")
+                    .providerMeta(providerMeta).metadataVersion(2).build();
+        }
+
+        @Test
+        @DisplayName("merges fields, removes null keys, validates merged map and bumps metadataVersion")
+        void mergesValidatesAndBumpsVersion() {
+            Map<String, Object> existing = Map.of("rotateUrl", "https://old/rotate", "revokeUrl", "https://old/revoke", "team", "t1", "type", "API_KEY");
+            Secret secret = activeSecret(existing);
+            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
+            when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(authnUtil.getCurrentUsername()).thenReturn("admin");
+
+            Map<String, Object> patch = new HashMap<>();
+            patch.put("rotateUrl", "https://new/rotate");
+            patch.put("team", null);
+            UpdateProviderMetaResponse response = secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(patch));
+
+            Map<String, Object> expected = Map.of("rotateUrl", "https://new/rotate", "revokeUrl", "https://old/revoke", "type", "API_KEY");
+            verify(metadataValidator).validateMetadataUpdate("prov", existing, expected);
+            assertThat(response.getProviderMeta()).isEqualTo(expected);
+            assertThat(response.getMetadataVersion()).isEqualTo(3);
+            assertThat(response.getUpdatedBy()).isEqualTo("admin");
+            assertThat(secret.getProviderMeta()).isEqualTo(expected);
+        }
+
+        @Test
+        @DisplayName("does not save when validation fails")
+        void validationFailure_doesNotSave() {
+            Secret secret = activeSecret(Map.of("rotateUrl", "https://old/rotate"));
+            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
+            doThrow(new BadRequestException("invalid url")).when(metadataValidator).validateMetadataUpdate(any(), anyMap(), anyMap());
+
+            assertThatThrownBy(() -> secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("rotateUrl", "bad"))))
+                    .isInstanceOf(BadRequestException.class);
+            verify(secretRepository, never()).save(any());
+            assertThat(secret.getMetadataVersion()).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("throws 404 when secret is not active")
+        void notActive_throwsNotFound() {
+            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("k", "v"))))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasMessageContaining("404");
+            verify(secretRepository, never()).save(any());
+        }
     }
 }

@@ -3,6 +3,7 @@ package com.flipkart.grayskull.service.interfaces;
 import com.flipkart.grayskull.models.dto.request.SecretVersionEntry;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
 import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
+import com.flipkart.grayskull.models.dto.request.UpdateProviderMetaRequest;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.BatchGetSecretsResponse;
 import com.flipkart.grayskull.models.dto.response.SecretResponse;
@@ -11,6 +12,7 @@ import com.flipkart.grayskull.models.dto.response.RollbackSecretResponse;
 import com.flipkart.grayskull.models.dto.response.SecretDataResponse;
 import com.flipkart.grayskull.models.dto.response.SecretDataVersionResponse;
 import com.flipkart.grayskull.models.dto.response.SecretMetadata;
+import com.flipkart.grayskull.models.dto.response.UpdateProviderMetaResponse;
 import com.flipkart.grayskull.models.dto.response.UpgradeSecretDataResponse;
 import com.flipkart.grayskull.spi.models.enums.LifecycleState;
 
@@ -91,6 +93,17 @@ public interface SecretService {
      * @return {@link SecretMetadata} of the reactivated secret.
      */
     SecretMetadata reactivateSecret(String projectId, String secretName);
+
+    /**
+     * Merges the supplied fields into the providerMeta of an active secret, validates the merged map
+     * and bumps the metadata version.
+     *
+     * @param projectId  The ID of the project.
+     * @param secretName The name of the secret.
+     * @param request    The providerMeta fields to set ({@code null} values remove the key).
+     * @return An {@link UpdateProviderMetaResponse} with the merged providerMeta and new metadata version.
+     */
+    UpdateProviderMetaResponse updateProviderMeta(String projectId, String secretName, UpdateProviderMetaRequest request);
 
     /**
      * Disables a secret, marking it as soft-deleted.

@@ -44,4 +44,9 @@ public enum AuditAction {
      * Represents a secret value read via the batch endpoint.
      */
     BATCH_GET_SECRETS,
+
+    /**
+     * Represents an update of a secret's provider metadata.
+     */
+    UPDATE_METADATA,
 }

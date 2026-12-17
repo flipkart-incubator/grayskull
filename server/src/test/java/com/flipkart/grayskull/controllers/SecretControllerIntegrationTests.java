@@ -637,6 +637,67 @@ class SecretControllerIntegrationTests extends BaseIntegrationTest {
      * Tests covering web-layer exceptions handled by the GlobalExceptionHandler.
      */
     @Nested
+    class ProviderMetaUpdateTests {
+
+        private org.springframework.test.web.servlet.ResultActions performUpdateProviderMeta(String projectId, String secretName, String body, String username) throws Exception {
+            return mockMvc.perform(patch("/v1/projects/{projectId}/secrets/{secretName}/providerMeta", projectId, secretName)
+                    .with(user(username))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content(body));
+        }
+
+        @Test
+        void adminCanMergeProviderMeta() throws Exception {
+            final String projectId = "project-provider-meta";
+            final String secretName = "meta-secret";
+            performCreateSecret(projectId, secretName, "value", ADMIN_USER).andExpect(status().isOk());
+
+            performUpdateProviderMeta(projectId, secretName, "{\"providerMeta\":{\"team\":\"payments\"}}", ADMIN_USER)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.message").value("Successfully updated provider metadata."))
+                    .andExpect(jsonPath("$.data.providerMeta.team").value("payments"))
+                    .andExpect(jsonPath("$.data.metadataVersion").value(2))
+                    .andExpect(jsonPath("$.data.updatedBy").value(ADMIN_USER))
+                    .andExpect(jsonPath("$.data.updatedTime").exists());
+
+            performUpdateProviderMeta(projectId, secretName, "{\"providerMeta\":{\"team\":null,\"owner\":\"o1\"}}", ADMIN_USER)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.providerMeta.team").doesNotExist())
+                    .andExpect(jsonPath("$.data.providerMeta.owner").value("o1"))
+                    .andExpect(jsonPath("$.data.metadataVersion").value(3));
+
+            performReadSecretMetadata(projectId, secretName, ADMIN_USER)
+                    .andExpect(jsonPath("$.data.providerMeta.owner").value("o1"))
+                    .andExpect(jsonPath("$.data.metadataVersion").value(3));
+        }
+
+        @Test
+        void editorWithoutUpdateMetadataPermissionIsForbidden() throws Exception {
+            final String secretName = "meta-secret-editor";
+            performCreateSecret(TEST_PROJECT, secretName, "value", ADMIN_USER).andExpect(status().isOk());
+
+            performUpdateProviderMeta(TEST_PROJECT, secretName, "{\"providerMeta\":{\"team\":\"x\"}}", EDITOR_USER)
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void missingSecretReturnsNotFound() throws Exception {
+            performCreateSecret("project-provider-meta-404", "exists", "value", ADMIN_USER).andExpect(status().isOk());
+
+            performUpdateProviderMeta("project-provider-meta-404", "does-not-exist", "{\"providerMeta\":{\"team\":\"x\"}}", ADMIN_USER)
+                    .andExpect(status().isNotFound());
+        }
+
+        @Test
+        void emptyProviderMetaReturnsBadRequest() throws Exception {
+            performCreateSecret("project-provider-meta-400", "s", "value", ADMIN_USER).andExpect(status().isOk());
+
+            performUpdateProviderMeta("project-provider-meta-400", "s", "{\"providerMeta\":{}}", ADMIN_USER)
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Nested
     class WebLayerExceptionTests {
 
         @Test

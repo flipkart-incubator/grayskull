@@ -6,6 +6,7 @@ import com.flipkart.grayskull.spi.AuditMetadataEnhancer;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
 import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
+import com.flipkart.grayskull.models.dto.request.UpdateProviderMetaRequest;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.*;
 import com.flipkart.grayskull.spi.MetadataValidator;
@@ -137,6 +138,17 @@ public class SecretController {
             @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName) {
         SecretMetadata response = secretService.reactivateSecret(projectId, secretName);
         return ResponseTemplate.success(response, "Successfully reactivated secret.");
+    }
+
+    @Operation(summary = "Updates the provider metadata of a secret. Supplied fields are merged into the existing providerMeta; null values remove the key.")
+    @PatchMapping("/{secretName}/providerMeta")
+    @PreAuthorize("@grayskullSecurity.checkProviderMetaUpdateAuthorization(#projectId, #secretName) and @grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.update.metadata')")
+    public ResponseTemplate<UpdateProviderMetaResponse> updateProviderMeta(
+            @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
+            @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName,
+            @Valid @RequestBody UpdateProviderMetaRequest request) {
+        UpdateProviderMetaResponse response = secretService.updateProviderMeta(projectId, secretName, request);
+        return ResponseTemplate.success(response, "Successfully updated provider metadata.");
     }
 
     @Operation(summary = "Disables a secret, marking it as soft-deleted. If destroy is true, hard deletes the secret.")
