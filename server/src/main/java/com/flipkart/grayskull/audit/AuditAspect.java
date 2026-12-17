@@ -5,6 +5,7 @@ import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.spi.authn.GrayskullAuthentication;
 import com.flipkart.grayskull.entities.AuditEntryEntity;
 import com.flipkart.grayskull.models.dto.response.SecretResponse;
+import com.flipkart.grayskull.models.dto.response.UpdateProviderMetaResponse;
 import com.flipkart.grayskull.models.dto.response.UpgradeSecretDataResponse;
 import com.flipkart.grayskull.spi.models.AuditEntry;
 import com.flipkart.grayskull.spi.repositories.AuditEntryRepository;
@@ -187,6 +188,12 @@ public class AuditAspect {
                 // For upgrade operations, extract version from response
                 if (result instanceof UpgradeSecretDataResponse secretResponse) {
                     yield secretResponse.getDataVersion();
+                }
+                yield null;
+            }
+            case UPDATE_METADATA -> {
+                if (result instanceof UpdateProviderMetaResponse metaResponse) {
+                    yield metaResponse.getMetadataVersion();
                 }
                 yield null;
             }
