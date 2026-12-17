@@ -22,9 +22,18 @@ public enum AuditAction {
      */
     UPGRADE_SECRET_DATA,
     /**
+     * Represents rolling a secret back to an existing, older data version.
+     */
+    ROLLBACK_SECRET_DATA,
+    /**
      * Represents the deletion of a secret.
      */
     DELETE_SECRET,
+
+    /**
+     * Represents reactivating a soft-deleted secret.
+     */
+    REACTIVATE_SECRET,
 
     /**
      * Represents the hard deletion of a secret.
@@ -35,4 +44,9 @@ public enum AuditAction {
      * Represents a secret value read via the batch endpoint.
      */
     BATCH_GET_SECRETS,
+
+    /**
+     * Represents an update of a secret's provider metadata.
+     */
+    UPDATE_METADATA,
 }
