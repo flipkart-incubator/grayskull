@@ -1,7 +1,6 @@
 package com.flipkart.grayskull.models.dto.request;
 
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -17,7 +16,6 @@ public class RollbackSecretRequest {
     /**
      * The existing data version to make current. Must be lower than the secret's current data version.
      */
-    @NotNull
     @Min(1)
-    private Integer targetVersion;
+    private int targetVersion;
 }

@@ -366,7 +366,7 @@ class SecretServiceImplTest {
                 .thenReturn(Optional.of(secret));
         when(projectRepository.findById("proj")).thenReturn(Optional.of(
                 com.flipkart.grayskull.entities.ProjectEntity.builder().id("proj").kmsKeyId("k").build()));
-        when(secretDataRepository.getBySecretIdAndDataVersion("s1", 3L))
+        when(secretDataRepository.getLatestBySecretId("s1"))
                 .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(3).build()));
         UpgradeSecretDataRequest request = new UpgradeSecretDataRequest("pub", "priv");
         when(secretMapper.upgradeRequestToSecretData(request, secret, 4)).thenReturn(com.flipkart.grayskull.entities.SecretDataEntity.builder().build());

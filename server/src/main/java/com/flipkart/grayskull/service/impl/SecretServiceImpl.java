@@ -394,15 +394,13 @@ public class SecretServiceImpl implements SecretService {
     }
 
     /**
-     * Returns the highest stored data version. Versions are contiguous and never individually deleted,
-     * so this probes upward from currentDataVersion; without a prior rollback it costs a single lookup.
+     * Returns the highest stored data version with a single indexed query. After a rollback this is above
+     * currentDataVersion; never below it.
      */
     private int highestExistingVersion(Secret secret) {
-        int version = secret.getCurrentDataVersion();
-        while (secretDataRepository.getBySecretIdAndDataVersion(secret.getId(), version + 1L).isPresent()) {
-            version++;
-        }
-        return version;
+        return secretDataRepository.getLatestBySecretId(secret.getId())
+                .map(data -> (int) Math.max(data.getDataVersion(), secret.getCurrentDataVersion()))
+                .orElse(secret.getCurrentDataVersion());
     }
 
     /**
