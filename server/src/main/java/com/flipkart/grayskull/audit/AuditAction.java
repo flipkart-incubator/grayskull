@@ -31,6 +31,11 @@ public enum AuditAction {
     DELETE_SECRET,
 
     /**
+     * Represents reactivating a soft-deleted secret.
+     */
+    REACTIVATE_SECRET,
+
+    /**
      * Represents the hard deletion of a secret.
      */
     DESTROY_SECRET,

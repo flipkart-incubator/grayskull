@@ -41,14 +41,17 @@ public class SecretController {
     private final List<MetadataValidator> metadataValidators;
     private final List<AuditMetadataEnhancer> auditMetadataEnhancers;
 
-    @Operation(summary = "Lists secrets for a given project with pagination. Always returns the latest version of the secret.")
+    @Operation(summary = "Lists secrets for a given project with pagination. Always returns the latest version of the secret. "
+            + "Listing secrets in a state other than ACTIVE (e.g. state=DISABLED) is an Admin API.")
     @GetMapping
-    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, 'secrets.list')")
+    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, "
+            + "#state == T(com.flipkart.grayskull.spi.models.enums.LifecycleState).ACTIVE ? 'secrets.list' : 'secrets.list.disabled')")
     public ResponseTemplate<ListSecretsResponse> listSecrets(
             @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
+            @RequestParam(name = "state", defaultValue = "ACTIVE") LifecycleState state,
             @RequestParam(name = "offset", defaultValue = "0") @Min(0) int offset,
             @RequestParam(name = "limit", defaultValue = "10") @Min(1) @Max(100) int limit) {
-        ListSecretsResponse response = secretService.listSecrets(projectId, offset, limit);
+        ListSecretsResponse response = secretService.listSecrets(projectId, state, offset, limit);
         return ResponseTemplate.success(response, "Successfully listed secrets.");
     }
 
@@ -124,6 +127,16 @@ public class SecretController {
             @Valid @RequestBody RollbackSecretRequest request) {
         RollbackSecretResponse response = secretService.rollbackSecret(projectId, secretName, request);
         return ResponseTemplate.success(response, "Successfully rolled back secret.");
+    }
+
+    @Operation(summary = "Reactivates a soft-deleted (DISABLED) secret. Its an Admin API.")
+    @PostMapping("/{secretName}/reactivate")
+    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.reactivate')")
+    public ResponseTemplate<SecretMetadata> reactivateSecret(
+            @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
+            @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName) {
+        SecretMetadata response = secretService.reactivateSecret(projectId, secretName);
+        return ResponseTemplate.success(response, "Successfully reactivated secret.");
     }
 
     @Operation(summary = "Disables a secret, marking it as soft-deleted. If destroy is true, hard deletes the secret.")

@@ -24,12 +24,13 @@ public interface SecretService {
      * version of the secret.
      *
      * @param projectId The ID of the project.
+     * @param state     The lifecycle state of the secrets to list.
      * @param offset    The starting offset for pagination.
      * @param limit     The maximum number of secrets to return.
      * @return A {@link ListSecretsResponse} containing the list of secret metadata
      *         and the total count.
      */
-    ListSecretsResponse listSecrets(String projectId, int offset, int limit);
+    ListSecretsResponse listSecrets(String projectId, LifecycleState state, int offset, int limit);
 
     /**
      * Creates a new secret for a given project.
@@ -81,6 +82,15 @@ public interface SecretService {
      * @return A {@link RollbackSecretResponse} with the previous and current versions.
      */
     RollbackSecretResponse rollbackSecret(String projectId, String secretName, RollbackSecretRequest request);
+
+    /**
+     * Reactivates a soft-deleted (DISABLED) secret.
+     *
+     * @param projectId  The ID of the project.
+     * @param secretName The name of the secret to reactivate.
+     * @return {@link SecretMetadata} of the reactivated secret.
+     */
+    SecretMetadata reactivateSecret(String projectId, String secretName);
 
     /**
      * Disables a secret, marking it as soft-deleted.

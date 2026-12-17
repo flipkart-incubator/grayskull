@@ -61,16 +61,16 @@ public class SecretServiceImpl implements SecretService {
      * Lists secrets for a given project with pagination.
      *
      * @param projectId The ID of the project.
+     * @param state     The lifecycle state of the secrets to list.
      * @param offset    The starting offset for pagination.
      * @param limit     The maximum number of secrets to return.
      * @return A {@link ListSecretsResponse} containing the list of secret metadata
      *         and the total count.
      */
     @Override
-    public ListSecretsResponse listSecrets(String projectId, int offset, int limit) {
-        List<Secret> secrets = secretRepository.findByProjectIdAndState(projectId, LifecycleState.ACTIVE, offset,
-                limit);
-        long total = secretRepository.countByProjectIdAndState(projectId, LifecycleState.ACTIVE);
+    public ListSecretsResponse listSecrets(String projectId, LifecycleState state, int offset, int limit) {
+        List<Secret> secrets = secretRepository.findByProjectIdAndState(projectId, state, offset, limit);
+        long total = secretRepository.countByProjectIdAndState(projectId, state);
         List<SecretMetadata> secretMetadata = secrets.stream()
                 .map(secretMapper::secretToSecretMetadata)
                 .toList();
@@ -281,6 +281,30 @@ public class SecretServiceImpl implements SecretService {
         secretRepository.save(secret); // May throw OptimisticLockingFailureException -> 409
 
         return new RollbackSecretResponse(secretName, previousVersion, targetVersion);
+    }
+
+    /**
+     * Reactivates a soft-deleted (DISABLED) secret. Secret data is untouched, so the secret serves
+     * the same currentDataVersion it had when it was disabled.
+     *
+     * @param projectId  The ID of the project.
+     * @param secretName The name of the secret to reactivate.
+     * @return {@link SecretMetadata} of the reactivated secret.
+     */
+    @Override
+    @Transactional
+    @Audit(action = AuditAction.REACTIVATE_SECRET)
+    public SecretMetadata reactivateSecret(String projectId, String secretName) {
+        Secret secret = secretRepository.findByProjectIdAndName(projectId, secretName)
+                .orElseThrow(() -> new NotFoundException("Secret with name " + secretName + " not found."));
+        if (secret.getState() != LifecycleState.DISABLED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only a DISABLED secret can be reactivated; secret is " + secret.getState());
+        }
+        secret.setState(LifecycleState.ACTIVE);
+        secret.setUpdatedBy(authnUtil.getCurrentUsername());
+        Secret saved = secretRepository.save(secret); // May throw OptimisticLockingFailureException -> 409
+        return secretMapper.secretToSecretMetadata(saved);
     }
 
     /**
