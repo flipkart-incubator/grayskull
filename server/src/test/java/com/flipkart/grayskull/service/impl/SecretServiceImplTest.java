@@ -415,7 +415,7 @@ class SecretServiceImplTest {
             UpdateProviderMetaResponse response = secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(patch));
 
             Map<String, Object> expected = Map.of("rotateUrl", "https://new/rotate", "revokeUrl", "https://old/revoke", "type", "API_KEY");
-            verify(metadataValidator).validateMetadataUpdate("prov", existing, expected);
+            verify(metadataValidator).validateMetadataUpdate("prov", expected);
             assertThat(response.getProviderMeta()).isEqualTo(expected);
             assertThat(response.getMetadataVersion()).isEqualTo(3);
             assertThat(response.getUpdatedBy()).isEqualTo("admin");
@@ -423,11 +423,25 @@ class SecretServiceImplTest {
         }
 
         @Test
+        @DisplayName("treats missing providerMeta and metadataVersion on legacy secrets as empty and 0")
+        void legacySecretWithoutMetadata_startsFromEmpty() {
+            Secret secret = Secret.builder().id("s1").projectId("p").name("n").provider("prov").build();
+            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
+            when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            UpdateProviderMetaResponse response = secretService.updateProviderMeta("p", "n",
+                    new UpdateProviderMetaRequest(Map.of("team", "t1")));
+
+            assertThat(response.getProviderMeta()).isEqualTo(Map.of("team", "t1"));
+            assertThat(response.getMetadataVersion()).isEqualTo(1);
+        }
+
+        @Test
         @DisplayName("does not save when validation fails")
         void validationFailure_doesNotSave() {
             Secret secret = activeSecret(Map.of("rotateUrl", "https://old/rotate"));
             when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
-            doThrow(new BadRequestException("invalid url")).when(metadataValidator).validateMetadataUpdate(any(), anyMap(), anyMap());
+            doThrow(new BadRequestException("invalid url")).when(metadataValidator).validateMetadataUpdate(any(), anyMap());
 
             assertThatThrownBy(() -> secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("rotateUrl", "bad"))))
                     .isInstanceOf(BadRequestException.class);
