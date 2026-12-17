@@ -47,18 +47,19 @@ class AuditAspectTest {
     }
 
     @Audit(action = AuditAction.ROLLBACK_SECRET_DATA)
-    public void rollbackMethod(String projectId, String secretName) {
+    public void rollbackMethod() {
     }
 
     @Audit(action = AuditAction.UPDATE_METADATA)
-    public void updateMetadataMethod(String projectId, String secretName) {
+    public void updateMetadataMethod() {
     }
 
     private AuditEntryEntity auditWith(String methodName, Object result) throws NoSuchMethodException {
         JoinPoint joinPoint = mock(JoinPoint.class);
         MethodSignature signature = mock(MethodSignature.class);
         when(joinPoint.getSignature()).thenReturn(signature);
-        when(signature.getMethod()).thenReturn(this.getClass().getMethod(methodName, String.class, String.class));
+        // only the @Audit annotation is read from the method; argument names and values come from the mocks
+        when(signature.getMethod()).thenReturn(this.getClass().getMethod(methodName));
         when(signature.getParameterNames()).thenReturn(new String[]{"projectId", "secretName"});
         when(joinPoint.getArgs()).thenReturn(new Object[]{"project123", "db-pass"});
         when(requestUtils.getAdditionalMetadata()).thenReturn(new HashMap<>());

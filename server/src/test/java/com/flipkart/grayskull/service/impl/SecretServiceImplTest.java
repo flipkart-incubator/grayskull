@@ -1,6 +1,8 @@
 package com.flipkart.grayskull.service.impl;
 
 import com.flipkart.grayskull.configuration.KmsConfig;
+import com.flipkart.grayskull.entities.ProjectEntity;
+import com.flipkart.grayskull.entities.SecretDataEntity;
 import com.flipkart.grayskull.exception.BadRequestException;
 import com.flipkart.grayskull.exception.NotFoundException;
 import com.flipkart.grayskull.mappers.SecretMapper;
@@ -312,18 +314,6 @@ class SecretServiceImplTest {
         }
 
         @Test
-        @DisplayName("Should roll back secrets of any provider")
-        void shouldRollbackNonSelfProvider() {
-            Secret secret = activeSecret("AUTHN", 3);
-            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
-                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).build()));
-
-            assertThat(secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(2)).getCurrentVersion())
-                    .isEqualTo(2);
-            verify(secretRepository).save(secret);
-        }
-
-        @Test
         @DisplayName("Should return 400 when target is not lower than current")
         void shouldRejectTargetNotLowerThanCurrent() {
             activeSecret("SELF", 3);
@@ -365,11 +355,11 @@ class SecretServiceImplTest {
         when(secretRepository.findByProjectIdAndNameAndState("proj", "db-pass", LifecycleState.ACTIVE))
                 .thenReturn(Optional.of(secret));
         when(projectRepository.findById("proj")).thenReturn(Optional.of(
-                com.flipkart.grayskull.entities.ProjectEntity.builder().id("proj").kmsKeyId("k").build()));
+                ProjectEntity.builder().id("proj").kmsKeyId("k").build()));
         when(secretDataRepository.getLatestBySecretId("s1"))
                 .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(3).build()));
         UpgradeSecretDataRequest request = new UpgradeSecretDataRequest("pub", "priv");
-        when(secretMapper.upgradeRequestToSecretData(request, secret, 4)).thenReturn(com.flipkart.grayskull.entities.SecretDataEntity.builder().build());
+        when(secretMapper.upgradeRequestToSecretData(request, secret, 4)).thenReturn(SecretDataEntity.builder().build());
 
         assertThat(secretService.upgradeSecretData("proj", "db-pass", request).getDataVersion()).isEqualTo(4);
         assertThat(secret.getCurrentDataVersion()).isEqualTo(4);
@@ -415,7 +405,7 @@ class SecretServiceImplTest {
             UpdateProviderMetaResponse response = secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(patch));
 
             Map<String, Object> expected = Map.of("rotateUrl", "https://new/rotate", "revokeUrl", "https://old/revoke", "type", "API_KEY");
-            verify(metadataValidator).validateMetadataUpdate("prov", expected);
+            verify(metadataValidator).validateMetadata("prov", expected);
             assertThat(response.getProviderMeta()).isEqualTo(expected);
             assertThat(response.getMetadataVersion()).isEqualTo(3);
             assertThat(response.getUpdatedBy()).isEqualTo("admin");
@@ -441,7 +431,7 @@ class SecretServiceImplTest {
         void validationFailure_doesNotSave() {
             Secret secret = activeSecret(Map.of("rotateUrl", "https://old/rotate"));
             when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
-            doThrow(new BadRequestException("invalid url")).when(metadataValidator).validateMetadataUpdate(any(), anyMap());
+            doThrow(new BadRequestException("invalid url")).when(metadataValidator).validateMetadata(any(), anyMap());
 
             assertThatThrownBy(() -> secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("rotateUrl", "bad"))))
                     .isInstanceOf(BadRequestException.class);

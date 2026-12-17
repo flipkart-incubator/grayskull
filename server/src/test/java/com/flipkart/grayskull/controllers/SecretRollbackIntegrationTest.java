@@ -102,7 +102,7 @@ class SecretRollbackIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
-    void shouldReturnNotFoundForInactiveSecretOrMissingVersion() throws Exception {
+    void shouldRejectRollbackOfMissingOrDeletedSecret() throws Exception {
         final String projectId = "project-rollback-missing";
         // Like other secret-scoped endpoints, a never-created secret is rejected by authz with 403
         performRollback(projectId, "nope", "{\"targetVersion\":1}", ADMIN_USER).andExpect(status().isForbidden());

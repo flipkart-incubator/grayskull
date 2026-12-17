@@ -273,7 +273,7 @@ public class SecretServiceImpl implements SecretService {
             }
         });
 
-        metadataValidators.forEach(validator -> validator.validateMetadataUpdate(secret.getProvider(), merged));
+        metadataValidators.forEach(validator -> validator.validateMetadata(secret.getProvider(), merged));
 
         secret.setProviderMeta(merged);
         secret.setMetadataVersion(Optional.ofNullable(secret.getMetadataVersion()).orElse(0) + 1);

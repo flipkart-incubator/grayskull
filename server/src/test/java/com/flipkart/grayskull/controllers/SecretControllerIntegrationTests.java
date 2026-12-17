@@ -4,6 +4,7 @@ import com.flipkart.grayskull.BaseIntegrationTest;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.ResultActions;
 
 import static com.flipkart.grayskull.controllers.GrayskullUserRequestPostProcessor.user;
 import static org.hamcrest.Matchers.hasSize;
@@ -563,7 +564,7 @@ class SecretControllerIntegrationTests extends BaseIntegrationTest {
     @Nested
     class ReactivationTests {
 
-        private org.springframework.test.web.servlet.ResultActions performReactivate(String projectId, String secretName, String username) throws Exception {
+        private ResultActions performReactivate(String projectId, String secretName, String username) throws Exception {
             return mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/reactivate", projectId, secretName)
                     .with(user(username)));
         }
@@ -634,15 +635,15 @@ class SecretControllerIntegrationTests extends BaseIntegrationTest {
     }
 
     /**
-     * Tests covering web-layer exceptions handled by the GlobalExceptionHandler.
+     * Tests covering provider metadata updates.
      */
     @Nested
     class ProviderMetaUpdateTests {
 
-        private org.springframework.test.web.servlet.ResultActions performUpdateProviderMeta(String projectId, String secretName, String body, String username) throws Exception {
+        private ResultActions performUpdateProviderMeta(String projectId, String secretName, String body, String username) throws Exception {
             return mockMvc.perform(patch("/v1/projects/{projectId}/secrets/{secretName}/providerMeta", projectId, secretName)
                     .with(user(username))
-                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .contentType(MediaType.APPLICATION_JSON)
                     .content(body));
         }
 
@@ -697,6 +698,9 @@ class SecretControllerIntegrationTests extends BaseIntegrationTest {
         }
     }
 
+    /**
+     * Tests covering web-layer exceptions handled by the GlobalExceptionHandler.
+     */
     @Nested
     class WebLayerExceptionTests {
 

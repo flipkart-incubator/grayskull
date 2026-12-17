@@ -39,16 +39,6 @@ class ExternalProviderMetadataValidatorTest {
         assertDoesNotThrow(() -> validator.validateMetadata("external-provider", metadata));
     }
 
-    @Test
-    void validateMetadataUpdate_DefaultsToCreateValidationOfMergedMap() {
-        assertDoesNotThrow(() -> validator.validateMetadataUpdate("external-provider", Map.of(
-                REVOKE_URL_KEY, "https://example.com/revoke", ROTATE_URL_KEY, "https://example.com/rotate")));
-
-        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
-                () -> validator.validateMetadataUpdate("external-provider", Map.of(ROTATE_URL_KEY, "https://example.com/rotate")));
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
-    }
-
     @ParameterizedTest(name = "{0}")
     @MethodSource("invalidMetadataScenarios")
     void validateMetadata_ExternalProviderWithInvalidMetadata_ThrowsException(String scenarioName, Map<String, Object> metadata, String expectedError) {
