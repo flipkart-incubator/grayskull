@@ -352,10 +352,10 @@ class GrayskullSecurityTest {
     }
 
     @Test
-    void checkProviderMetaUpdateAuthorization_ActorOnSelfSecret_ReturnsFalse() {
+    void checkProviderMetaUpdateAuthorization_ActorOnSelfSecret_ReturnsTrue() {
         SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("user", "prov-principal"));
         when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.of(Secret.builder().provider(PROVIDER_SELF).build()));
-        assertFalse(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
+        assertTrue(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
     }
 
     @Test
