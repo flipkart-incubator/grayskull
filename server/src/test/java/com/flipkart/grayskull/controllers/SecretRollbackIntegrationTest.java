@@ -109,7 +109,7 @@ class SecretRollbackIntegrationTest extends BaseIntegrationTest {
         performRollback(projectId, secretName, "{}", ADMIN_USER).andExpect(status().isBadRequest());
         mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/rollback", projectId, secretName)
                         .with(user(ADMIN_USER)))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isUnprocessableEntity());
     }
 
     @Test
