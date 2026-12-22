@@ -302,8 +302,8 @@ public class SecretServiceImpl implements SecretService {
 
         int previousVersion = secret.getCurrentDataVersion();
         int targetVersion = request.getTargetVersion();
-        if (targetVersion >= previousVersion) {
-            throw new BadRequestException("targetVersion must be lower than the current version " + previousVersion);
+        if (targetVersion == previousVersion) {
+            throw new BadRequestException("targetVersion " + targetVersion + " is already the current version");
         }
         secretDataRepository.getBySecretIdAndDataVersion(secret.getId(), targetVersion)
                 .orElseThrow(() -> new NotFoundException(

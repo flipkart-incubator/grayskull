@@ -97,7 +97,11 @@ class SecretRollbackIntegrationTest extends BaseIntegrationTest {
 
         performRollback(projectId, secretName, "{\"targetVersion\":0}", ADMIN_USER).andExpect(status().isBadRequest());
         performRollback(projectId, secretName, "{\"targetVersion\":3}", ADMIN_USER).andExpect(status().isBadRequest());
-        performRollback(projectId, secretName, "{\"targetVersion\":4}", ADMIN_USER).andExpect(status().isBadRequest());
+        // A version that was never stored is 404, not 400
+        performRollback(projectId, secretName, "{\"targetVersion\":4}", ADMIN_USER).andExpect(status().isNotFound());
+        // Any stored version is allowed in either direction: 3 -> 1 -> 3
+        performRollback(projectId, secretName, "{\"targetVersion\":1}", ADMIN_USER).andExpect(status().isOk());
+        performRollback(projectId, secretName, "{\"targetVersion\":3}", ADMIN_USER).andExpect(status().isOk());
     }
 
     @Test

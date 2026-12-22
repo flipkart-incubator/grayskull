@@ -314,13 +314,25 @@ class SecretServiceImplTest {
         }
 
         @Test
-        @DisplayName("Should return 400 when target is not lower than current")
-        void shouldRejectTargetNotLowerThanCurrent() {
+        @DisplayName("Should return 400 when target is already the current version")
+        void shouldRejectTargetEqualToCurrent() {
             activeSecret("SELF", 3);
 
             assertThatThrownBy(() -> secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(3)))
                     .isInstanceOf(BadRequestException.class);
             verify(secretRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("Should allow rolling forward to a higher stored version")
+        void shouldRollForward() {
+            Secret secret = activeSecret("SELF", 1);
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 3L))
+                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(3).build()));
+
+            secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(3));
+
+            assertThat(secret.getCurrentDataVersion()).isEqualTo(3);
         }
 
         @Test
