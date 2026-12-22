@@ -451,6 +451,51 @@ class SecretServiceImplTest {
             assertThat(response.getMetadataVersion()).isEqualTo(1);
         }
 
+        private Secret secretWithType(String type, Integer currentVersion) {
+            return Secret.builder().id("s1").projectId("p").name("n").provider("SELF")
+                    .providerMeta(Map.of("type", type)).metadataVersion(1).currentDataVersion(currentVersion).build();
+        }
+
+        @Test
+        @DisplayName("rejects a change to a type needing a public part when the current version has none")
+        void tighteningTypeWithoutPublicPart_isRejected() {
+            Secret secret = secretWithType("OTHERS", 2);
+            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
+                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).publicPart(" ").build()));
+
+            assertThatThrownBy(() -> secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("type", "KEY_PAIR"))))
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining("requires a public part");
+            verify(secretRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("allows a change to a type needing a public part when the current version has one")
+        void tighteningTypeWithPublicPart_isAllowed() {
+            Secret secret = secretWithType("OTHERS", 2);
+            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
+            when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
+                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).publicPart("pub").build()));
+
+            assertThat(secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("type", "DB_CREDENTIALS")))
+                    .getProviderMeta()).containsEntry("type", "DB_CREDENTIALS");
+        }
+
+        @Test
+        @DisplayName("relaxing the type, or leaving it unchanged, skips the public part check")
+        void relaxingOrUnchangedType_skipsCheck() {
+            Secret secret = secretWithType("KEY_PAIR", 2);
+            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
+            when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("type", "OTHERS")));
+            secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("team", "x")));
+
+            verify(secretDataRepository, never()).getBySecretIdAndDataVersion(any(), anyLong());
+        }
+
         @Test
         @DisplayName("does not save when validation fails")
         void validationFailure_doesNotSave() {

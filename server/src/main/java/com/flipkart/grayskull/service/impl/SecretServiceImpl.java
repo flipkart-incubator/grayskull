@@ -33,6 +33,7 @@ import com.flipkart.grayskull.spi.repositories.SecretRepository;
 import com.flipkart.grayskull.service.interfaces.SecretService;
 import com.flipkart.grayskull.service.utils.AuthnUtil;
 import com.flipkart.grayskull.service.utils.SecretEncryptionUtil;
+import com.flipkart.grayskull.service.utils.SecretProviderConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -274,6 +275,7 @@ public class SecretServiceImpl implements SecretService {
         });
 
         metadataValidators.forEach(validator -> validator.validateMetadata(secret.getProvider(), merged));
+        validateTypeChangeAgainstCurrentData(secret, existing, merged);
 
         secret.setProviderMeta(merged);
         secret.setMetadataVersion(Optional.ofNullable(secret.getMetadataVersion()).orElse(0) + 1);
@@ -396,6 +398,28 @@ public class SecretServiceImpl implements SecretService {
         secretEncryptionUtil.decryptSecretData(secretData);
 
         return secretMapper.secretDataToSecretDataVersionResponse(secret, secretData);
+    }
+
+    /**
+     * When the secret type changes to one that requires a public part, the current data version must already
+     * have one; otherwise the secret would claim a type its data does not satisfy. Relaxing changes always pass.
+     */
+    private void validateTypeChangeAgainstCurrentData(Secret secret, Map<String, Object> before,
+            Map<String, Object> after) {
+        Object newType = after.get(SecretProviderConstants.TYPE_KEY);
+        if (newType == null || newType.equals(before.get(SecretProviderConstants.TYPE_KEY))
+                || !SecretProviderConstants.PUBLIC_PART_REQUIRED_TYPES.contains(String.valueOf(newType))) {
+            return;
+        }
+        boolean hasPublicPart = secretDataRepository
+                .getBySecretIdAndDataVersion(secret.getId(), secret.getCurrentDataVersion())
+                .map(SecretData::getPublicPart)
+                .filter(part -> !part.isBlank())
+                .isPresent();
+        if (!hasPublicPart) {
+            throw new BadRequestException("Type " + newType + " requires a public part, but the current version "
+                    + secret.getCurrentDataVersion() + " has none. Upgrade the secret with a public part first.");
+        }
     }
 
     /**
