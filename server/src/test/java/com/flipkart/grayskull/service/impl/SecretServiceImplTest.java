@@ -387,7 +387,7 @@ class SecretServiceImplTest {
 
         private Secret activeSecret(Map<String, Object> providerMeta) {
             return Secret.builder().id("s1").projectId("p").name("n").provider("prov")
-                    .providerMeta(providerMeta).metadataVersion(2).build();
+                    .providerMeta(providerMeta).metadataVersion(2).currentDataVersion(1).build();
         }
 
         @Test
@@ -415,7 +415,7 @@ class SecretServiceImplTest {
         @Test
         @DisplayName("treats missing providerMeta and metadataVersion on legacy secrets as empty and 0")
         void legacySecretWithoutMetadata_startsFromEmpty() {
-            Secret secret = Secret.builder().id("s1").projectId("p").name("n").provider("prov").build();
+            Secret secret = Secret.builder().id("s1").projectId("p").name("n").provider("prov").currentDataVersion(1).build();
             when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
             when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -427,33 +427,52 @@ class SecretServiceImplTest {
         }
 
         @Test
-        @DisplayName("calls validateMetadataUpdate with the stored secret, the merged map and a lazy current-data loader")
-        void callsUpdateHookWithSecretMergedMapAndLazyData() {
+        @DisplayName("validates the merged providerMeta and the current public part through the mapper, without a private part")
+        void validatesMergedMetaAndCurrentPublicPartThroughMapper() {
             Secret secret = activeSecret(Map.of("type", "OTHERS"));
             secret.setCurrentDataVersion(2);
             when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
             when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-            SecretData data = SecretData.builder().secretId("s1").dataVersion(2).publicPart("pub").build();
-            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L)).thenReturn(Optional.of(data));
-            org.mockito.ArgumentCaptor<java.util.function.Supplier<Optional<SecretData>>> loader = org.mockito.ArgumentCaptor.forClass(java.util.function.Supplier.class);
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
+                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).publicPart("pub").build()));
+            org.mockito.ArgumentCaptor<UpgradeSecretDataRequest> request = org.mockito.ArgumentCaptor.forClass(UpgradeSecretDataRequest.class);
+            org.mockito.ArgumentCaptor<Secret> candidate = org.mockito.ArgumentCaptor.forClass(Secret.class);
 
             secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("type", "KEY_PAIR")));
 
-            verify(metadataValidator).validateMetadataUpdate(eq(secret), eq(Map.of("type", "KEY_PAIR")), loader.capture());
-            verify(secretDataRepository, never()).getBySecretIdAndDataVersion(any(), anyLong()); // lazy: not loaded unless asked
-            assertThat(loader.getValue().get()).contains(data);
+            verify(secretMapper).upgradeRequestToSecretData(request.capture(), candidate.capture(), eq(2));
+            assertThat(request.getValue().getPublicPart()).isEqualTo("pub");
+            assertThat(request.getValue().getPrivatePart()).isNull();
+            assertThat(candidate.getValue().getProviderMeta()).isEqualTo(Map.of("type", "KEY_PAIR"));
         }
 
         @Test
-        @DisplayName("does not save and keeps the old metadata when validateMetadataUpdate rejects the update")
-        void updateHookRejection_doesNotSave() {
+        @DisplayName("passes a null public part when the current data version is missing")
+        void missingCurrentData_passesNullPublicPart() {
             Secret secret = activeSecret(Map.of("type", "OTHERS"));
+            secret.setCurrentDataVersion(2);
             when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
-            doThrow(new BadRequestException("type change not allowed")).when(metadataValidator)
-                    .validateMetadataUpdate(any(), anyMap(), any());
+            when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L)).thenReturn(Optional.empty());
+            org.mockito.ArgumentCaptor<UpgradeSecretDataRequest> request = org.mockito.ArgumentCaptor.forClass(UpgradeSecretDataRequest.class);
+
+            secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("team", "x")));
+
+            verify(secretMapper).upgradeRequestToSecretData(request.capture(), any(), anyInt());
+            assertThat(request.getValue().getPublicPart()).isNull();
+        }
+
+        @Test
+        @DisplayName("does not save and keeps the old metadata when the mapper validation rejects the update")
+        void mapperValidationRejection_doesNotSave() {
+            Secret secret = activeSecret(Map.of("type", "OTHERS"));
+            secret.setCurrentDataVersion(2);
+            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
+            when(secretMapper.upgradeRequestToSecretData(any(), any(), anyInt()))
+                    .thenThrow(new BadRequestException("public part is mandatory for the secret type KEY_PAIR"));
 
             assertThatThrownBy(() -> secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("type", "KEY_PAIR"))))
-                    .isInstanceOf(BadRequestException.class).hasMessageContaining("type change not allowed");
+                    .isInstanceOf(BadRequestException.class).hasMessageContaining("public part is mandatory");
             verify(secretRepository, never()).save(any());
             assertThat(secret.getProviderMeta()).isEqualTo(Map.of("type", "OTHERS"));
             assertThat(secret.getMetadataVersion()).isEqualTo(2);

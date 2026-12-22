@@ -25,12 +25,4 @@ class MetadataValidatorTest {
         assertEquals("external-provider", calls.get(0)[0]);
         assertEquals(merged, calls.get(0)[1]);
     }
-
-    @Test
-    @DisplayName("validateMetadataUpdate does nothing by default")
-    void validateMetadataUpdate_defaultIsNoOp() {
-        MetadataValidator validator = (provider, metadata) -> { };
-
-        validator.validateMetadataUpdate(null, Map.of("k", "v"), () -> { throw new AssertionError("must stay lazy"); });
-    }
 }
