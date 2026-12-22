@@ -7,7 +7,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * Request to roll a secret back to an existing, older data version.
+ * Request to roll a secret back to an existing data version.
  */
 @Data
 @NoArgsConstructor
@@ -15,7 +15,7 @@ import lombok.NoArgsConstructor;
 public class RollbackSecretRequest {
 
     /**
-     * The existing data version to make current. Required; must be lower than the secret's current data version.
+     * The existing data version to make current. Required; must differ from the secret's current data version.
      */
     @NotNull
     @Min(1)

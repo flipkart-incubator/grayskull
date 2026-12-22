@@ -274,7 +274,8 @@ public class SecretServiceImpl implements SecretService {
         });
 
         metadataValidators.forEach(validator -> validator.validateMetadata(secret.getProvider(), merged));
-        validateMergedMetadataAgainstCurrentData(secret, merged);
+        metadataValidators.forEach(validator -> validator.validateMetadataUpdate(secret, merged, () ->
+                secretDataRepository.getBySecretIdAndDataVersion(secret.getId(), secret.getCurrentDataVersion())));
 
         secret.setProviderMeta(merged);
         secret.setMetadataVersion(Optional.ofNullable(secret.getMetadataVersion()).orElse(0) + 1);
@@ -286,7 +287,7 @@ public class SecretServiceImpl implements SecretService {
     }
 
     /**
-     * Rolls a secret back to an existing, older data version. Only repoints currentDataVersion
+     * Rolls a secret back to an existing data version (older or newer). Only repoints currentDataVersion
      * with a single save guarded by the secret's optimistic lock; secret data rows are untouched.
      *
      * @param projectId  The ID of the project.
@@ -392,22 +393,6 @@ public class SecretServiceImpl implements SecretService {
         secretEncryptionUtil.decryptSecretData(secretData);
 
         return secretMapper.secretDataToSecretDataVersionResponse(secret, secretData);
-    }
-
-    /**
-     * Runs the mapper's upgrade-time validation (e.g. type and mandatory public part) against the merged
-     * providerMeta and the data version the secret currently serves, so a metadata update can't leave the secret
-     * in a state an upgrade would have rejected. The private part is left null, so value checks are skipped,
-     * and the mapped entity is discarded; the mapper is used for its validation only.
-     */
-    private void validateMergedMetadataAgainstCurrentData(Secret secret, Map<String, Object> merged) {
-        String publicPart = secretDataRepository
-                .getBySecretIdAndDataVersion(secret.getId(), secret.getCurrentDataVersion())
-                .map(SecretData::getPublicPart)
-                .orElse(null);
-        Secret candidate = secret.toBuilder().providerMeta(merged).build();
-        secretMapper.upgradeRequestToSecretData(new UpgradeSecretDataRequest(publicPart, null), candidate,
-                candidate.getCurrentDataVersion());
     }
 
     /**

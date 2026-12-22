@@ -329,10 +329,17 @@ class GrayskullSecurityTest {
     }
 
     @Test
-    void checkProviderMetaUpdateAuthorization_NoActor_ReturnsTrue() {
+    void checkProviderMetaUpdateAuthorization_NoActorOnExternalProviderSecret_ReturnsFalse() {
         SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("admin", null));
-        assertTrue(grayskullSecurity.checkProviderMetaUpdateAuthorization("admin-p", "admin-s"));
-        verify(secretRepository, never()).findByProjectIdAndName("admin-p", "admin-s");
+        when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.of(Secret.builder().provider("prov").build()));
+        assertFalse(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
+    }
+
+    @Test
+    void checkProviderMetaUpdateAuthorization_NoActorOnSelfSecret_ReturnsTrue() {
+        SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("admin", null));
+        when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.of(Secret.builder().provider(PROVIDER_SELF).build()));
+        assertTrue(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
     }
 
     @Test

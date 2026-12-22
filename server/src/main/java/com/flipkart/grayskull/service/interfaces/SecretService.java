@@ -75,7 +75,7 @@ public interface SecretService {
     UpgradeSecretDataResponse upgradeSecretData(String projectId, String secretName, UpgradeSecretDataRequest request);
 
     /**
-     * Rolls a secret back to an existing, older data version by repointing its current data version.
+     * Rolls a secret back to an existing data version (older or newer) by repointing its current data version.
      * No secret data is created, modified or deleted.
      *
      * @param projectId  The ID of the project.

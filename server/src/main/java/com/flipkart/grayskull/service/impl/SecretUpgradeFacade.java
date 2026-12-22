@@ -22,16 +22,16 @@ public class SecretUpgradeFacade {
     private final SecretService secretService;
 
     /**
-     * Upgrades the secret data and, when the request carries providerMeta, applies it afterwards. The upgrade runs
-     * first so that metadata validation sees the new version's public part.
+     * Applies providerMeta (when the request carries it) and then upgrades the secret data. Metadata runs first
+     * so a rejected metadata change fails fast, before the upgrade does any encryption (KMS) work. Metadata rules
+     * that depend on data (e.g. a type needing a public part) are checked against the version currently served.
      */
     @Transactional
     public UpgradeSecretDataResponse upgrade(String projectId, String secretName, UpgradeSecretDataRequest request) {
-        UpgradeSecretDataResponse response = secretService.upgradeSecretData(projectId, secretName, request);
         Map<String, Object> providerMeta = request.getProviderMeta();
         if (providerMeta != null && !providerMeta.isEmpty()) {
             secretService.updateProviderMeta(projectId, secretName, new UpdateProviderMetaRequest(providerMeta));
         }
-        return response;
+        return secretService.upgradeSecretData(projectId, secretName, request);
     }
 }

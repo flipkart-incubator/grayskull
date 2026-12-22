@@ -143,9 +143,9 @@ public class GrayskullSecurity {
      * Delegation check for provider metadata updates; the {@code secrets.update.metadata} permission check
      * decides whether the user may update the secret at all.
      * <ul>
-     * <li>Non-delegated requests (no actor) and SELF secrets pass this check.</li>
-     * <li>For secrets managed by an external provider, a delegated request (actor present) passes only if
-     * the actor is that provider's registered principal, so one provider cannot update another's secrets.</li>
+     * <li>SELF secrets pass this check, with or without an actor.</li>
+     * <li>For secrets managed by an external provider, only a delegated request (actor present) whose actor is
+     * that provider's registered principal passes, so one provider cannot update another's secrets.</li>
      * <li>If the secret does not exist, the check passes so the service layer returns 404.</li>
      * </ul>
      *
@@ -155,12 +155,9 @@ public class GrayskullSecurity {
     public boolean checkProviderMetaUpdateAuthorization(String projectId, String secretName) {
         GrayskullAuthentication authentication = (GrayskullAuthentication) SecurityContextHolder.getContext().getAuthentication();
         String actorName = authentication.getActor();
-        if (actorName == null) {
-            return true;
-        }
         return secretRepository.findByProjectIdAndName(projectId, secretName)
                 .map(secret -> PROVIDER_SELF.equals(secret.getProvider())
-                        || secretProviderRepository.findByName(secret.getProvider())
+                        || actorName != null && secretProviderRepository.findByName(secret.getProvider())
                         .filter(secretProvider -> actorName.equals(secretProvider.getPrincipal()))
                         .isPresent())
                 .orElse(true);

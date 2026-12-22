@@ -43,8 +43,8 @@ class SecretUpgradeFacadeTest {
     }
 
     @Test
-    @DisplayName("upgrades first, then applies the same providerMeta (merge semantics preserved)")
-    void upgradesThenUpdatesMeta() {
+    @DisplayName("applies providerMeta first, then upgrades (merge semantics preserved)")
+    void updatesMetaThenUpgrades() {
         UpgradeSecretDataResponse response = new UpgradeSecretDataResponse();
         when(secretService.upgradeSecretData(any(), any(), any())).thenReturn(response);
         Map<String, Object> meta = new HashMap<>();
@@ -55,8 +55,8 @@ class SecretUpgradeFacadeTest {
 
         assertThat(result).isSameAs(response);
         InOrder order = inOrder(secretService);
-        order.verify(secretService).upgradeSecretData(any(), any(), any());
         order.verify(secretService).updateProviderMeta("p", "n", new UpdateProviderMetaRequest(meta));
+        order.verify(secretService).upgradeSecretData(any(), any(), any());
     }
 
     @Test
@@ -69,23 +69,22 @@ class SecretUpgradeFacadeTest {
     }
 
     @Test
-    @DisplayName("a metadata rejection (e.g. destination type rules) propagates so the transaction rolls back the upgrade")
+    @DisplayName("a metadata rejection (e.g. destination type rules) propagates and the upgrade never runs")
     void metaFailurePropagates() {
         when(secretService.updateProviderMeta(any(), any(), any()))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "public part is mandatory"));
 
         assertThatThrownBy(() -> facade.upgrade("p", "n", request(Map.of("type", "KEY_PAIR"))))
                 .isInstanceOf(ResponseStatusException.class);
-        verify(secretService).upgradeSecretData(any(), any(), any());
+        verify(secretService, never()).upgradeSecretData(any(), any(), any());
     }
 
     @Test
-    @DisplayName("a failed upgrade never reaches the metadata update")
-    void upgradeFailureSkipsMeta() {
+    @DisplayName("a failed upgrade propagates so the transaction rolls back the metadata update")
+    void upgradeFailurePropagates() {
         when(secretService.upgradeSecretData(any(), any(), any())).thenThrow(new IllegalStateException("boom"));
 
         assertThatThrownBy(() -> facade.upgrade("p", "n", request(Map.of("type", "KEY_PAIR"))))
                 .isInstanceOf(IllegalStateException.class);
-        verify(secretService, never()).updateProviderMeta(any(), any(), any());
     }
 }
