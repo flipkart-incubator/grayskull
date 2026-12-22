@@ -617,14 +617,14 @@ class SecretControllerIntegrationTests extends BaseIntegrationTest {
         }
 
         @Test
-        void nonAdminsCannotReactivateOrListDisabledSecrets() throws Exception {
+        void reactivateRequiresDeletePermissionAndListDisabledNeedsOnlyList() throws Exception {
             final String secretName = "reactivate-auth";
+            final String viewer = "viewer"; // has secrets.list but not secrets.delete
             performCreateSecret(TEST_PROJECT, secretName, "v1", ADMIN_USER).andExpect(status().isOk());
             performDeleteSecret(TEST_PROJECT, secretName, ADMIN_USER).andExpect(status().isOk());
-
-            performReactivate(TEST_PROJECT, secretName, EDITOR_USER).andExpect(status().isForbidden());
-            performListSecrets(TEST_PROJECT, EDITOR_USER, "state=DISABLED").andExpect(status().isForbidden());
-            performListSecrets(TEST_PROJECT, EDITOR_USER).andExpect(status().isOk());
+            performReactivate(TEST_PROJECT, secretName, viewer).andExpect(status().isForbidden());
+            performListSecrets(TEST_PROJECT, viewer, "state=DISABLED").andExpect(status().isOk());
+            performReactivate(TEST_PROJECT, secretName, EDITOR_USER).andExpect(status().isOk());
         }
 
         @Test

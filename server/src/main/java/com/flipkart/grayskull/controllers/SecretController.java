@@ -42,11 +42,9 @@ public class SecretController {
     private final List<MetadataValidator> metadataValidators;
     private final List<AuditMetadataEnhancer> auditMetadataEnhancers;
 
-    @Operation(summary = "Lists secrets for a given project with pagination. Always returns the latest version of the secret. "
-            + "Listing secrets in a state other than ACTIVE (e.g. state=DISABLED) is an Admin API.")
+    @Operation(summary = "Lists secrets for a given project with pagination. Always returns the latest version of the secret.")
     @GetMapping
-    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, "
-            + "#state == T(com.flipkart.grayskull.spi.models.enums.LifecycleState).ACTIVE ? 'secrets.list' : 'secrets.list.disabled')")
+    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, 'secrets.list')")
     public ResponseTemplate<ListSecretsResponse> listSecrets(
             @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
             @RequestParam(name = "state", defaultValue = "ACTIVE") LifecycleState state,
@@ -131,9 +129,9 @@ public class SecretController {
         return ResponseTemplate.success(response, "Successfully rolled back secret.");
     }
 
-    @Operation(summary = "Reactivates a soft-deleted (DISABLED) secret. Its an Admin API.")
+    @Operation(summary = "Reactivates a soft-deleted (DISABLED) secret.")
     @PostMapping("/{secretName}/reactivate")
-    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.reactivate')")
+    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.delete')")
     public ResponseTemplate<SecretMetadata> reactivateSecret(
             @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
             @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName) {
@@ -167,7 +165,7 @@ public class SecretController {
         }
     }
 
-    @Operation(summary = "Retrieves a specific version of a secret's data. Its an Admin API.")
+    @Operation(summary = "Retrieves a specific version of a secret's data.")
     @GetMapping("/{secretName}/versions/{version}")
     @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.read.version')")
     public ResponseTemplate<SecretDataVersionResponse> getSecretDataVersion(

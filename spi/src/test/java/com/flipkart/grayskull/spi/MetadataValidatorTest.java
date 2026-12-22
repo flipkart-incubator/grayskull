@@ -13,13 +13,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class MetadataValidatorTest {
 
     @Test
-    @DisplayName("validateMetadataUpdate defaults to create-time validation of the merged map")
-    void validateMetadataUpdate_delegatesToValidateMetadata() {
+    @DisplayName("validateMetadata receives the provider and the merged map")
+    void validateMetadata_receivesProviderAndMergedMap() {
         List<Object[]> calls = new ArrayList<>();
         MetadataValidator validator = (provider, metadata) -> calls.add(new Object[]{provider, metadata});
         Map<String, Object> merged = Map.of("rotateUrl", "https://example.com/rotate");
 
-        validator.validateMetadataUpdate("external-provider", merged);
+        validator.validateMetadata("external-provider", merged);
 
         assertEquals(1, calls.size());
         assertEquals("external-provider", calls.get(0)[0]);
