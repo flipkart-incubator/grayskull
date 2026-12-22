@@ -80,8 +80,7 @@ public interface SecretService {
      *
      * @param projectId  The ID of the project.
      * @param secretName The name of the secret to roll back.
-     * @param request    The request containing the target version; if it or its target version is null,
-     *                   the secret is rolled back to the version just before the current one.
+     * @param request    The request containing the (required) target version.
      * @return A {@link RollbackSecretResponse} with the previous and current versions.
      */
     RollbackSecretResponse rollbackSecret(String projectId, String secretName, RollbackSecretRequest request);

@@ -33,7 +33,6 @@ import com.flipkart.grayskull.spi.repositories.SecretRepository;
 import com.flipkart.grayskull.service.interfaces.SecretService;
 import com.flipkart.grayskull.service.utils.AuthnUtil;
 import com.flipkart.grayskull.service.utils.SecretEncryptionUtil;
-import com.flipkart.grayskull.service.utils.SecretProviderConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -275,7 +274,8 @@ public class SecretServiceImpl implements SecretService {
         });
 
         metadataValidators.forEach(validator -> validator.validateMetadata(secret.getProvider(), merged));
-        validateTypeChangeAgainstCurrentData(secret, existing, merged);
+        metadataValidators.forEach(validator -> validator.validateMetadataUpdate(secret, merged, () ->
+                secretDataRepository.getBySecretIdAndDataVersion(secret.getId(), secret.getCurrentDataVersion())));
 
         secret.setProviderMeta(merged);
         secret.setMetadataVersion(Optional.ofNullable(secret.getMetadataVersion()).orElse(0) + 1);
@@ -292,8 +292,7 @@ public class SecretServiceImpl implements SecretService {
      *
      * @param projectId  The ID of the project.
      * @param secretName The name of the secret to roll back.
-     * @param request    The request containing the target version; if it or its target version is null,
-     *                   the secret is rolled back to the version just before the current one.
+     * @param request    The request containing the (required) target version.
      * @return A {@link RollbackSecretResponse} with the previous and current versions.
      */
     @Override
@@ -303,11 +302,7 @@ public class SecretServiceImpl implements SecretService {
         Secret secret = findActiveSecretOrThrow(projectId, secretName);
 
         int previousVersion = secret.getCurrentDataVersion();
-        Integer requestedVersion = request == null ? null : request.getTargetVersion();
-        int targetVersion = requestedVersion == null ? previousVersion - 1 : requestedVersion;
-        if (targetVersion < 1) {
-            throw new BadRequestException("No older version to roll back to; current version is " + previousVersion);
-        }
+        int targetVersion = request.getTargetVersion();
         if (targetVersion >= previousVersion) {
             throw new BadRequestException("targetVersion must be lower than the current version " + previousVersion);
         }
@@ -398,28 +393,6 @@ public class SecretServiceImpl implements SecretService {
         secretEncryptionUtil.decryptSecretData(secretData);
 
         return secretMapper.secretDataToSecretDataVersionResponse(secret, secretData);
-    }
-
-    /**
-     * When the secret type changes to one that requires a public part, the current data version must already
-     * have one; otherwise the secret would claim a type its data does not satisfy. Relaxing changes always pass.
-     */
-    private void validateTypeChangeAgainstCurrentData(Secret secret, Map<String, Object> before,
-            Map<String, Object> after) {
-        Object newType = after.get(SecretProviderConstants.TYPE_KEY);
-        if (newType == null || newType.equals(before.get(SecretProviderConstants.TYPE_KEY))
-                || !SecretProviderConstants.PUBLIC_PART_REQUIRED_TYPES.contains(String.valueOf(newType))) {
-            return;
-        }
-        boolean hasPublicPart = secretDataRepository
-                .getBySecretIdAndDataVersion(secret.getId(), secret.getCurrentDataVersion())
-                .map(SecretData::getPublicPart)
-                .filter(part -> !part.isBlank())
-                .isPresent();
-        if (!hasPublicPart) {
-            throw new BadRequestException("Type " + newType + " requires a public part, but the current version "
-                    + secret.getCurrentDataVersion() + " has none. Upgrade the secret with a public part first.");
-        }
     }
 
     /**

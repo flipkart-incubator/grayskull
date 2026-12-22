@@ -314,31 +314,6 @@ class SecretServiceImplTest {
         }
 
         @Test
-        @DisplayName("Should roll back to the previous version when targetVersion is omitted")
-        void shouldDefaultToPreviousVersion() {
-            Secret secret = activeSecret("SELF", 3);
-            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
-                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).build()));
-            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 1L))
-                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(1).build()));
-
-            assertThat(secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(null)))
-                    .isEqualTo(new RollbackSecretResponse("db-pass", 3, 2));
-            assertThat(secretService.rollbackSecret("proj", "db-pass", null).getCurrentVersion()).isEqualTo(1);
-            assertThat(secret.getCurrentDataVersion()).isEqualTo(1);
-        }
-
-        @Test
-        @DisplayName("Should return 400 when targetVersion is omitted and the secret is on version 1")
-        void shouldRejectDefaultRollbackFromFirstVersion() {
-            activeSecret("SELF", 1);
-
-            assertThatThrownBy(() -> secretService.rollbackSecret("proj", "db-pass", new RollbackSecretRequest(null)))
-                    .isInstanceOf(BadRequestException.class);
-            verify(secretRepository, never()).save(any());
-        }
-
-        @Test
         @DisplayName("Should return 400 when target is not lower than current")
         void shouldRejectTargetNotLowerThanCurrent() {
             activeSecret("SELF", 3);
@@ -451,49 +426,37 @@ class SecretServiceImplTest {
             assertThat(response.getMetadataVersion()).isEqualTo(1);
         }
 
-        private Secret secretWithType(String type, Integer currentVersion) {
-            return Secret.builder().id("s1").projectId("p").name("n").provider("SELF")
-                    .providerMeta(Map.of("type", type)).metadataVersion(1).currentDataVersion(currentVersion).build();
+        @Test
+        @DisplayName("calls validateMetadataUpdate with the stored secret, the merged map and a lazy current-data loader")
+        void callsUpdateHookWithSecretMergedMapAndLazyData() {
+            Secret secret = activeSecret(Map.of("type", "OTHERS"));
+            secret.setCurrentDataVersion(2);
+            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
+            when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            SecretData data = SecretData.builder().secretId("s1").dataVersion(2).publicPart("pub").build();
+            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L)).thenReturn(Optional.of(data));
+            org.mockito.ArgumentCaptor<java.util.function.Supplier<Optional<SecretData>>> loader = org.mockito.ArgumentCaptor.forClass(java.util.function.Supplier.class);
+
+            secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("type", "KEY_PAIR")));
+
+            verify(metadataValidator).validateMetadataUpdate(eq(secret), eq(Map.of("type", "KEY_PAIR")), loader.capture());
+            verify(secretDataRepository, never()).getBySecretIdAndDataVersion(any(), anyLong()); // lazy: not loaded unless asked
+            assertThat(loader.getValue().get()).contains(data);
         }
 
         @Test
-        @DisplayName("rejects a change to a type needing a public part when the current version has none")
-        void tighteningTypeWithoutPublicPart_isRejected() {
-            Secret secret = secretWithType("OTHERS", 2);
+        @DisplayName("does not save and keeps the old metadata when validateMetadataUpdate rejects the update")
+        void updateHookRejection_doesNotSave() {
+            Secret secret = activeSecret(Map.of("type", "OTHERS"));
             when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
-            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
-                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).publicPart(" ").build()));
+            doThrow(new BadRequestException("type change not allowed")).when(metadataValidator)
+                    .validateMetadataUpdate(any(), anyMap(), any());
 
             assertThatThrownBy(() -> secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("type", "KEY_PAIR"))))
-                    .isInstanceOf(BadRequestException.class)
-                    .hasMessageContaining("requires a public part");
+                    .isInstanceOf(BadRequestException.class).hasMessageContaining("type change not allowed");
             verify(secretRepository, never()).save(any());
-        }
-
-        @Test
-        @DisplayName("allows a change to a type needing a public part when the current version has one")
-        void tighteningTypeWithPublicPart_isAllowed() {
-            Secret secret = secretWithType("OTHERS", 2);
-            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
-            when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-            when(secretDataRepository.getBySecretIdAndDataVersion("s1", 2L))
-                    .thenReturn(Optional.of(SecretData.builder().secretId("s1").dataVersion(2).publicPart("pub").build()));
-
-            assertThat(secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("type", "DB_CREDENTIALS")))
-                    .getProviderMeta()).containsEntry("type", "DB_CREDENTIALS");
-        }
-
-        @Test
-        @DisplayName("relaxing the type, or leaving it unchanged, skips the public part check")
-        void relaxingOrUnchangedType_skipsCheck() {
-            Secret secret = secretWithType("KEY_PAIR", 2);
-            when(secretRepository.findByProjectIdAndNameAndState("p", "n", LifecycleState.ACTIVE)).thenReturn(Optional.of(secret));
-            when(secretRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("type", "OTHERS")));
-            secretService.updateProviderMeta("p", "n", new UpdateProviderMetaRequest(Map.of("team", "x")));
-
-            verify(secretDataRepository, never()).getBySecretIdAndDataVersion(any(), anyLong());
+            assertThat(secret.getProviderMeta()).isEqualTo(Map.of("type", "OTHERS"));
+            assertThat(secret.getMetadataVersion()).isEqualTo(2);
         }
 
         @Test
