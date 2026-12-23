@@ -164,7 +164,7 @@ public class SecretController {
         }
     }
 
-    @Operation(summary = "Retrieves a specific version of a secret's data.")
+    @Operation(summary = "Retrieves a specific version of a secret's data. Its an Admin API.")
     @GetMapping("/{secretName}/versions/{version}")
     @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.read.version')")
     public ResponseTemplate<SecretDataVersionResponse> getSecretDataVersion(
