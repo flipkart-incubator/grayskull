@@ -13,7 +13,6 @@ import com.flipkart.grayskull.spi.MetadataValidator;
 import com.flipkart.grayskull.spi.authn.GrayskullAuthentication;
 import com.flipkart.grayskull.spi.models.AuditEntry;
 import com.flipkart.grayskull.spi.models.enums.LifecycleState;
-import com.flipkart.grayskull.service.impl.SecretUpgradeFacade;
 import com.flipkart.grayskull.service.interfaces.SecretService;
 import com.flipkart.grayskull.spi.AsyncAuditLogger;
 import io.swagger.v3.oas.annotations.Operation;
@@ -38,7 +37,6 @@ import java.util.*;
 public class SecretController {
 
     private final SecretService secretService;
-    private final SecretUpgradeFacade secretUpgradeFacade;
     private final AsyncAuditLogger asyncAuditLogger;
     private final RequestUtils requestUtils;
     private final List<MetadataValidator> metadataValidators;
@@ -110,15 +108,12 @@ public class SecretController {
 
     @Operation(summary = "Upgrades the data of an existing secret, creating a new version.")
     @PostMapping("/{secretName}/data")
-    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.update') and "
-            + "(#request.providerMeta == null or #request.providerMeta.isEmpty() or "
-            + "(@grayskullSecurity.checkProviderMetaUpdateAuthorization(#projectId, #secretName) and "
-            + "@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.update.metadata')))")
+    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.update')")
     public ResponseTemplate<UpgradeSecretDataResponse> upgradeSecretData(
             @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
             @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName,
             @Valid @RequestBody UpgradeSecretDataRequest request) {
-        UpgradeSecretDataResponse response = secretUpgradeFacade.upgrade(projectId, secretName, request);
+        UpgradeSecretDataResponse response = secretService.upgradeSecretData(projectId, secretName, request);
         return ResponseTemplate.success(response, "Successfully upgraded secret data.");
     }
 

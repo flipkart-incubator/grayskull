@@ -681,47 +681,6 @@ class SecretControllerIntegrationTests extends BaseIntegrationTest {
                     .andExpect(status().isForbidden());
         }
 
-        private ResultActions performUpgradeWithProviderMeta(String projectId, String secretName, String body, String username) throws Exception {
-            return mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/data", projectId, secretName)
-                    .with(user(username))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(body));
-        }
-
-        @Test
-        void upgradeWithProviderMetaAppliesBothTogether() throws Exception {
-            final String projectId = "project-upgrade-with-meta";
-            final String secretName = "upgrade-meta-secret";
-            performCreateSecret(projectId, secretName, "v1", ADMIN_USER).andExpect(status().isOk());
-
-            performUpgradeWithProviderMeta(projectId, secretName,
-                    "{\"privatePart\":\"v2\",\"providerMeta\":{\"team\":\"payments\"}}", ADMIN_USER)
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.dataVersion").value(2));
-
-            performReadSecretMetadata(projectId, secretName, ADMIN_USER)
-                    .andExpect(jsonPath("$.data.currentDataVersion").value(2))
-                    .andExpect(jsonPath("$.data.providerMeta.team").value("payments"))
-                    .andExpect(jsonPath("$.data.metadataVersion").value(2));
-        }
-
-        @Test
-        void upgradeWithProviderMetaNeedsUpdateMetadataPermissionAndCreatesNoVersion() throws Exception {
-            final String secretName = "upgrade-meta-secret-editor";
-            performCreateSecret(TEST_PROJECT, secretName, "v1", ADMIN_USER).andExpect(status().isOk());
-
-            // Editor may upgrade, but not touch metadata
-            performUpgradeWithProviderMeta(TEST_PROJECT, secretName,
-                    "{\"privatePart\":\"v2\",\"providerMeta\":{\"team\":\"x\"}}", EDITOR_USER)
-                    .andExpect(status().isForbidden());
-            performReadSecretMetadata(TEST_PROJECT, secretName, ADMIN_USER)
-                    .andExpect(jsonPath("$.data.currentDataVersion").value(1));
-
-            // Without providerMeta the editor upgrade is unchanged
-            performUpgradeWithProviderMeta(TEST_PROJECT, secretName, "{\"privatePart\":\"v2\"}", EDITOR_USER)
-                    .andExpect(status().isOk());
-        }
-
         @Test
         void missingSecretReturnsNotFound() throws Exception {
             performCreateSecret("project-provider-meta-404", "exists", "value", ADMIN_USER).andExpect(status().isOk());
