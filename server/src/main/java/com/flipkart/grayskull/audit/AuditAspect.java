@@ -4,7 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.spi.authn.GrayskullAuthentication;
 import com.flipkart.grayskull.entities.AuditEntryEntity;
+import com.flipkart.grayskull.models.dto.response.RollbackSecretResponse;
 import com.flipkart.grayskull.models.dto.response.SecretResponse;
+import com.flipkart.grayskull.models.dto.response.UpdateProviderMetaResponse;
 import com.flipkart.grayskull.models.dto.response.UpgradeSecretDataResponse;
 import com.flipkart.grayskull.spi.models.AuditEntry;
 import com.flipkart.grayskull.spi.repositories.AuditEntryRepository;
@@ -77,6 +79,10 @@ public class AuditAspect {
 
             Map<String, String> metadata = new HashMap<>(requestUtils.getAdditionalMetadata());
             metadata.putAll(buildMetadata(arguments, result));
+            if (result instanceof RollbackSecretResponse rollback) {
+                metadata.put(ROLLBACK_FROM_KEY, String.valueOf(rollback.getPreviousVersion()));
+                metadata.put(ROLLBACK_TO_KEY, String.valueOf(rollback.getCurrentVersion()));
+            }
 
             AuditEntryEntity entry = AuditEntryEntity.builder()
                     .projectId(projectId)
@@ -190,6 +196,18 @@ public class AuditAspect {
                 }
                 yield null;
             }
+            case ROLLBACK_SECRET_DATA -> {
+                if (result instanceof RollbackSecretResponse rollback) {
+                    yield rollback.getCurrentVersion();
+                }
+                yield null;
+            }
+            case UPDATE_METADATA -> {
+                if (result instanceof UpdateProviderMetaResponse metaResponse) {
+                    yield metaResponse.getMetadataVersion();
+                }
+                yield null;
+            }
             default -> null;
         };
     }
@@ -209,6 +227,8 @@ public class AuditAspect {
             return secretResponse.getName();
         } else if (result instanceof UpgradeSecretDataResponse secretResponse) {
             return secretResponse.getName();
+        } else if (result instanceof RollbackSecretResponse rollback) {
+            return rollback.getSecretName();
         }
 
         // Fall back to method arguments for void operations (like delete)

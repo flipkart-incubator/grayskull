@@ -10,6 +10,7 @@ import java.util.Optional;
  */
 public interface SecretDataMongoRepository extends MongoRepository<SecretDataEntity, String> {
     Optional<SecretDataEntity> findBySecretIdAndDataVersion(String secretId, long dataVersion);
+    Optional<SecretDataEntity> findFirstBySecretIdOrderByDataVersionDesc(String secretId);
     void deleteAllBySecretId(String secretId);
 }
 

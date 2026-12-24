@@ -12,15 +12,20 @@ import com.flipkart.grayskull.spi.models.Project;
 import com.flipkart.grayskull.spi.models.Secret;
 import com.flipkart.grayskull.spi.models.SecretData;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
+import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
+import com.flipkart.grayskull.models.dto.request.UpdateProviderMetaRequest;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.BatchGetSecretsResponse;
 import com.flipkart.grayskull.models.dto.response.BatchSecretItem;
 import com.flipkart.grayskull.models.dto.response.SecretResponse;
 import com.flipkart.grayskull.models.dto.response.ListSecretsResponse;
+import com.flipkart.grayskull.models.dto.response.RollbackSecretResponse;
 import com.flipkart.grayskull.models.dto.response.SecretDataResponse;
 import com.flipkart.grayskull.models.dto.response.SecretDataVersionResponse;
 import com.flipkart.grayskull.models.dto.response.SecretMetadata;
+import com.flipkart.grayskull.models.dto.response.UpdateProviderMetaResponse;
 import com.flipkart.grayskull.models.dto.response.UpgradeSecretDataResponse;
+import com.flipkart.grayskull.spi.MetadataValidator;
 import com.flipkart.grayskull.spi.models.enums.LifecycleState;
 import com.flipkart.grayskull.spi.repositories.ProjectRepository;
 import com.flipkart.grayskull.spi.repositories.SecretDataRepository;
@@ -54,21 +59,22 @@ public class SecretServiceImpl implements SecretService {
     private final KmsConfig kmsConfig;
     private final ProjectRepository projectRepository;
     private final AuthnUtil authnUtil;
+    private final List<MetadataValidator> metadataValidators;
 
     /**
      * Lists secrets for a given project with pagination.
      *
      * @param projectId The ID of the project.
+     * @param state     The lifecycle state of the secrets to list.
      * @param offset    The starting offset for pagination.
      * @param limit     The maximum number of secrets to return.
      * @return A {@link ListSecretsResponse} containing the list of secret metadata
      *         and the total count.
      */
     @Override
-    public ListSecretsResponse listSecrets(String projectId, int offset, int limit) {
-        List<Secret> secrets = secretRepository.findByProjectIdAndState(projectId, LifecycleState.ACTIVE, offset,
-                limit);
-        long total = secretRepository.countByProjectIdAndState(projectId, LifecycleState.ACTIVE);
+    public ListSecretsResponse listSecrets(String projectId, LifecycleState state, int offset, int limit) {
+        List<Secret> secrets = secretRepository.findByProjectIdAndState(projectId, state, offset, limit);
+        long total = secretRepository.countByProjectIdAndState(projectId, state);
         List<SecretMetadata> secretMetadata = secrets.stream()
                 .map(secretMapper::secretToSecretMetadata)
                 .toList();
@@ -171,7 +177,8 @@ public class SecretServiceImpl implements SecretService {
         for (SecretVersionEntry entry : entries) {
             Secret secret = secretMap.get(secretKey(entry.getProjectId(), entry.getSecretName()));
             Integer lastKnown = entry.getLastKnownVersion();
-            if (lastKnown == null || secret.getCurrentDataVersion() > lastKnown) {
+            // != rather than > so that clients holding a newer version pick up a rollback
+            if (lastKnown == null || !secret.getCurrentDataVersion().equals(lastKnown)) {
                 changed.add(secret);
             }
         }
@@ -222,7 +229,8 @@ public class SecretServiceImpl implements SecretService {
         Secret secret = findActiveSecretOrThrow(projectId, secretName);
 
         String keyId = resolveKmsKeyId(projectId);
-        int newVersion = secret.getCurrentDataVersion() + 1;
+        // After a rollback currentDataVersion is below the highest stored version; never reuse a version number
+        int newVersion = highestExistingVersion(secret) + 1;
 
         // Update Secret FIRST to leverage optimistic locking
         // If concurrent modification occurs, this will fail early before creating
@@ -246,6 +254,91 @@ public class SecretServiceImpl implements SecretService {
         response.setCreatedBy(secret.getCreatedBy());
         response.setUpdatedBy(secret.getUpdatedBy());
         return response;
+    }
+
+    @Override
+    @Transactional
+    @Audit(action = AuditAction.UPDATE_METADATA)
+    public UpdateProviderMetaResponse updateProviderMeta(String projectId, String secretName,
+            UpdateProviderMetaRequest request) {
+        Secret secret = findActiveSecretOrThrow(projectId, secretName);
+
+        Map<String, Object> existing = secret.getProviderMeta() == null ? Map.of() : secret.getProviderMeta();
+        Map<String, Object> merged = new HashMap<>(existing);
+        request.getProviderMeta().forEach((key, value) -> {
+            if (value == null) {
+                merged.remove(key);
+            } else {
+                merged.put(key, value);
+            }
+        });
+
+        metadataValidators.forEach(validator -> validator.validateMetadata(secret.getProvider(), merged));
+        metadataValidators.forEach(validator -> validator.validateMetadataUpdate(secret, merged, () ->
+                secretDataRepository.getBySecretIdAndDataVersion(secret.getId(), secret.getCurrentDataVersion())));
+
+        secret.setProviderMeta(merged);
+        secret.setMetadataVersion(Optional.ofNullable(secret.getMetadataVersion()).orElse(0) + 1);
+        secret.setUpdatedBy(authnUtil.getCurrentUsername());
+        Secret saved = secretRepository.save(secret); // May throw OptimisticLockingFailureException -> 409
+
+        return new UpdateProviderMetaResponse(saved.getProviderMeta(), saved.getMetadataVersion(),
+                saved.getUpdatedTime(), saved.getUpdatedBy());
+    }
+
+    /**
+     * Rolls a secret back to an existing data version (older or newer). Only repoints currentDataVersion
+     * with a single save guarded by the secret's optimistic lock; secret data rows are untouched.
+     *
+     * @param projectId  The ID of the project.
+     * @param secretName The name of the secret to roll back.
+     * @param request    The request containing the (required) target version.
+     * @return A {@link RollbackSecretResponse} with the previous and current versions.
+     */
+    @Override
+    @Transactional
+    @Audit(action = AuditAction.ROLLBACK_SECRET_DATA)
+    public RollbackSecretResponse rollbackSecret(String projectId, String secretName, RollbackSecretRequest request) {
+        Secret secret = findActiveSecretOrThrow(projectId, secretName);
+
+        int previousVersion = secret.getCurrentDataVersion();
+        int targetVersion = request.getTargetVersion();
+        if (targetVersion == previousVersion) {
+            throw new BadRequestException("targetVersion " + targetVersion + " is already the current version");
+        }
+        secretDataRepository.getBySecretIdAndDataVersion(secret.getId(), targetVersion)
+                .orElseThrow(() -> new NotFoundException(
+                        "Secret with name " + secretName + " and version " + targetVersion + " not found."));
+
+        secret.setCurrentDataVersion(targetVersion);
+        secret.setUpdatedBy(authnUtil.getCurrentUsername());
+        secretRepository.save(secret); // May throw OptimisticLockingFailureException -> 409
+
+        return new RollbackSecretResponse(secretName, previousVersion, targetVersion);
+    }
+
+    /**
+     * Reactivates a soft-deleted (DISABLED) secret. Secret data is untouched, so the secret serves
+     * the same currentDataVersion it had when it was disabled.
+     *
+     * @param projectId  The ID of the project.
+     * @param secretName The name of the secret to reactivate.
+     * @return {@link SecretMetadata} of the reactivated secret.
+     */
+    @Override
+    @Transactional
+    @Audit(action = AuditAction.REACTIVATE_SECRET)
+    public SecretMetadata reactivateSecret(String projectId, String secretName) {
+        Secret secret = secretRepository.findByProjectIdAndName(projectId, secretName)
+                .orElseThrow(() -> new NotFoundException("Secret with name " + secretName + " not found."));
+        if (secret.getState() != LifecycleState.DISABLED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only a DISABLED secret can be reactivated; secret is " + secret.getState());
+        }
+        secret.setState(LifecycleState.ACTIVE);
+        secret.setUpdatedBy(authnUtil.getCurrentUsername());
+        Secret saved = secretRepository.save(secret); // May throw OptimisticLockingFailureException -> 409
+        return secretMapper.secretToSecretMetadata(saved);
     }
 
     /**
@@ -300,6 +393,16 @@ public class SecretServiceImpl implements SecretService {
         secretEncryptionUtil.decryptSecretData(secretData);
 
         return secretMapper.secretDataToSecretDataVersionResponse(secret, secretData);
+    }
+
+    /**
+     * Returns the highest stored data version with a single indexed query. After a rollback this is above
+     * currentDataVersion; never below it.
+     */
+    private int highestExistingVersion(Secret secret) {
+        return secretDataRepository.getLatestBySecretId(secret.getId())
+                .map(data -> (int) Math.max(data.getDataVersion(), secret.getCurrentDataVersion()))
+                .orElse(secret.getCurrentDataVersion());
     }
 
     /**

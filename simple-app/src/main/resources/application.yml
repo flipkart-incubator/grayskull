@@ -42,6 +42,8 @@ grayskull:
           - "secrets.delete"
           - "secrets.list"
           - "secrets.read.version"
+          - "secrets.rollback"
+          - "secrets.update.metadata"
       - user: viewer
         project: "test-project"
         actions:

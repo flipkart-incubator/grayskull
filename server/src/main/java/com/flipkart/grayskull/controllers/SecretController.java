@@ -5,6 +5,8 @@ import com.flipkart.grayskull.audit.AuditConstants;
 import com.flipkart.grayskull.spi.AuditMetadataEnhancer;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
+import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
+import com.flipkart.grayskull.models.dto.request.UpdateProviderMetaRequest;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.*;
 import com.flipkart.grayskull.spi.MetadataValidator;
@@ -45,9 +47,10 @@ public class SecretController {
     @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, 'secrets.list')")
     public ResponseTemplate<ListSecretsResponse> listSecrets(
             @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
+            @RequestParam(name = "state", defaultValue = "ACTIVE") LifecycleState state,
             @RequestParam(name = "offset", defaultValue = "0") @Min(0) int offset,
             @RequestParam(name = "limit", defaultValue = "10") @Min(1) @Max(100) int limit) {
-        ListSecretsResponse response = secretService.listSecrets(projectId, offset, limit);
+        ListSecretsResponse response = secretService.listSecrets(projectId, state, offset, limit);
         return ResponseTemplate.success(response, "Successfully listed secrets.");
     }
 
@@ -112,6 +115,38 @@ public class SecretController {
             @Valid @RequestBody UpgradeSecretDataRequest request) {
         UpgradeSecretDataResponse response = secretService.upgradeSecretData(projectId, secretName, request);
         return ResponseTemplate.success(response, "Successfully upgraded secret data.");
+    }
+
+    @Operation(summary = "Rolls a secret back to any existing data version")
+    @PostMapping("/{secretName}/rollback")
+    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.rollback')")
+    public ResponseTemplate<RollbackSecretResponse> rollbackSecret(
+            @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
+            @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName,
+            @Valid @RequestBody RollbackSecretRequest request) {
+        RollbackSecretResponse response = secretService.rollbackSecret(projectId, secretName, request);
+        return ResponseTemplate.success(response, "Successfully rolled back secret.");
+    }
+
+    @Operation(summary = "Reactivates a soft-deleted (DISABLED) secret.")
+    @PostMapping("/{secretName}/reactivate")
+    @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.delete')")
+    public ResponseTemplate<SecretMetadata> reactivateSecret(
+            @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
+            @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName) {
+        SecretMetadata response = secretService.reactivateSecret(projectId, secretName);
+        return ResponseTemplate.success(response, "Successfully reactivated secret.");
+    }
+
+    @Operation(summary = "Updates the provider metadata of a secret. Supplied fields are merged into the existing providerMeta; null values remove the key.")
+    @PatchMapping("/{secretName}/providerMeta")
+    @PreAuthorize("@grayskullSecurity.checkProviderMetaUpdateAuthorization(#projectId, #secretName) and @grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.update.metadata')")
+    public ResponseTemplate<UpdateProviderMetaResponse> updateProviderMeta(
+            @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
+            @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName,
+            @Valid @RequestBody UpdateProviderMetaRequest request) {
+        UpdateProviderMetaResponse response = secretService.updateProviderMeta(projectId, secretName, request);
+        return ResponseTemplate.success(response, "Successfully updated provider metadata.");
     }
 
     @Operation(summary = "Disables a secret, marking it as soft-deleted. If destroy is true, hard deletes the secret.")
