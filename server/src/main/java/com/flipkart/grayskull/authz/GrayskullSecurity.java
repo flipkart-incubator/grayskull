@@ -1,5 +1,6 @@
 package com.flipkart.grayskull.authz;
 
+import com.flipkart.grayskull.models.dto.request.HeldSecret;
 import com.flipkart.grayskull.models.dto.request.SecretVersionEntry;
 import com.flipkart.grayskull.spi.authn.GrayskullAuthentication;
 import com.flipkart.grayskull.spi.models.Project;
@@ -16,6 +17,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.stream.IntStream;
 
 import static com.flipkart.grayskull.service.utils.SecretProviderConstants.PROVIDER_SELF;
 
@@ -137,6 +139,24 @@ public class GrayskullSecurity {
                                 .build()))
                 .toList();
         return authorizationProvider.bulkAuthorize(contexts, action);
+    }
+
+    /** The heartbeat entries the caller may read: one bulk check, then entry by entry only if it denies. */
+    public List<HeldSecret> filterReadable(List<HeldSecret> secrets, String action) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        List<AuthorizationContext> contexts = secrets.stream()
+                .map(secret -> AuthorizationContext.forSecret(
+                        authentication,
+                        Project.builder().id(secret.getProjectId()).build(),
+                        Secret.builder().projectId(secret.getProjectId()).name(secret.getSecretName()).build()))
+                .toList();
+        if (authorizationProvider.bulkAuthorize(contexts, action)) {
+            return secrets;
+        }
+        return IntStream.range(0, secrets.size())
+                .filter(i -> authorizationProvider.isAuthorized(contexts.get(i), action))
+                .mapToObj(secrets::get)
+                .toList();
     }
 
     /**

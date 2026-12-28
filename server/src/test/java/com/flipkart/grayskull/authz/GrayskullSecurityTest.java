@@ -1,5 +1,6 @@
 package com.flipkart.grayskull.authz;
 
+import com.flipkart.grayskull.models.dto.request.HeldSecret;
 import com.flipkart.grayskull.models.dto.request.SecretVersionEntry;
 import com.flipkart.grayskull.spi.GrayskullAuthorizationProvider;
 import com.flipkart.grayskull.spi.authn.GrayskullAuthentication;
@@ -370,5 +371,28 @@ class GrayskullSecurityTest {
         SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("user", "prov-principal"));
         when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.empty());
         assertTrue(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
+    }
+
+    @Test
+    void filterReadable_AllReadable_ReturnsAllAfterOneBulkCall() {
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+        when(authorizationProvider.bulkAuthorize(any(), eq("secrets.read.value"))).thenReturn(true);
+        List<HeldSecret> secrets = List.of(new HeldSecret("proj-a", "s1", 1, 1), new HeldSecret("proj-b", "s2", 2, null));
+
+        assertEquals(secrets, grayskullSecurity.filterReadable(secrets, "secrets.read.value"));
+        verify(authorizationProvider, never()).isAuthorized(any(AuthorizationContext.class), any());
+        verifyNoInteractions(projectRepository, secretRepository);
+    }
+
+    @Test
+    void filterReadable_DropsOnlyTheUnreadableEntries() {
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+        when(authorizationProvider.bulkAuthorize(any(), eq("secrets.read.value"))).thenReturn(false);
+        when(authorizationProvider.isAuthorized(any(AuthorizationContext.class), eq("secrets.read.value")))
+                .thenAnswer(inv -> !"proj-b".equals(((AuthorizationContext) inv.getArgument(0)).getProjectId()));
+        HeldSecret readable = new HeldSecret("proj-a", "s1", 1, null);
+        HeldSecret denied = new HeldSecret("proj-b", "s2", 1, null);
+
+        assertEquals(List.of(readable), grayskullSecurity.filterReadable(List.of(readable, denied), "secrets.read.value"));
     }
 }

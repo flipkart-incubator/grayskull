@@ -1,0 +1,166 @@
+openapi: 3.0.3
+info:
+  title: Grayskull Heartbeat API
+  version: 1.0.0
+  description: Report which secret versions a workload currently holds.
+servers:
+  - url: https://service.grayskull-prod.fkcloud.in
+    description: Production
+tags:
+  - name: Heartbeat
+    description: Workload presence reporting
+security:
+  - bearerAuth: []
+paths:
+  /v1/client/heartbeat:
+    post:
+      tags: [Heartbeat]
+      operationId: recordHeartbeat
+      summary: Record the secrets a workload currently holds
+      description: Idempotent and async; entries the caller cannot read or that do not exist are skipped.
+      parameters:
+        - $ref: '#/components/parameters/WorkloadHeader'
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HeartbeatRequest'
+            example:
+              secrets:
+                - projectId: payments
+                  secretName: db-password
+                  version: 7
+                  refreshHookAppliedVersion: 7
+                - projectId: payments
+                  secretName: api-key
+                  version: 3
+      responses:
+        '204':
+          description: Heartbeat accepted.
+        '400':
+          description: Validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: Validation failed
+                code: BAD_REQUEST
+                violations:
+                  - field: secrets
+                    message: Must contain between 1 and 500 entries
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          description: The server is in read-only mode and is not accepting writes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                message: The application server is read only. The specified operation is not allowed.
+                code: METHOD_NOT_ALLOWED
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Same credentials as the other Grayskull endpoints.
+  parameters:
+    WorkloadHeader:
+      name: Grayskull-Workload
+      in: header
+      required: false
+      description: 'Pod: v1::cluster::namespace::kind::name; VM: hostname; absent: raw API caller.'
+      schema:
+        type: string
+        maxLength: 512
+      example: v1::hyd-prod::payments::Deployment::payment-api
+    RequestIdHeader:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Correlation id for logs.
+      schema:
+        type: string
+        maxLength: 128
+  schemas:
+    HeartbeatRequest:
+      type: object
+      additionalProperties: false
+      required: [secrets]
+      properties:
+        secrets:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/HeldSecret'
+    HeldSecret:
+      type: object
+      additionalProperties: false
+      required: [projectId, secretName, version]
+      properties:
+        projectId:
+          type: string
+          minLength: 1
+          maxLength: 255
+          example: payments
+        secretName:
+          type: string
+          minLength: 1
+          maxLength: 255
+          example: db-password
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The newest version of the secret the workload holds.
+          example: 7
+        refreshHookAppliedVersion:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Newest version a refresh hook succeeded for.
+          example: 7
+    ErrorResponse:
+      type: object
+      description: Standard Grayskull error envelope.
+      required: [message]
+      properties:
+        message:
+          type: string
+        code:
+          type: string
+          description: HTTP status name, e.g. BAD_REQUEST.
+        violations:
+          type: array
+          description: Present only for validation errors.
+          items:
+            $ref: '#/components/schemas/Violation'
+    Violation:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          example: secrets[0].version
+        message:
+          type: string
+          example: must be greater than or equal to 1
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials.
+    InternalError:
+      description: Unexpected server error. Clients back off before retrying.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            message: An unexpected error occurred
+            code: INTERNAL_SERVER_ERROR
