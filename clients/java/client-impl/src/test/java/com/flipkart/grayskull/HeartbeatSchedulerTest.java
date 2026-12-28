@@ -76,7 +76,7 @@ class HeartbeatSchedulerTest {
     private static List<HeartbeatRequest.HeldSecret> entries(int n) {
         List<HeartbeatRequest.HeldSecret> out = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            out.add(new HeartbeatRequest.HeldSecret("p", "s" + i, i + 1, i % 2 == 0));
+            out.add(new HeartbeatRequest.HeldSecret("p", "s" + i, i + 1, i % 2 == 0 ? i + 1 : null));
         }
         return out;
     }
@@ -120,8 +120,8 @@ class HeartbeatSchedulerTest {
         assertEquals(3, secrets.size());
         assertEquals("s0", secrets.get(0).get("secretName").asText());
         assertEquals(1, secrets.get(0).get("version").asInt());
-        assertTrue(secrets.get(0).get("refreshHook").asBoolean());
-        assertFalse(secrets.get(1).get("refreshHook").asBoolean());
+        assertEquals(1, secrets.get(0).get("refreshHookAppliedVersion").asInt());
+        assertFalse(secrets.get(1).has("refreshHookAppliedVersion"));
         assertFalse(secrets.get(0).has("lastKnownVersion"));
     }
 

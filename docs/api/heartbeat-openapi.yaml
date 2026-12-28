@@ -29,7 +29,7 @@ paths:
         `lastSeen` time. The call is idempotent: repeating it only refreshes `lastSeen`.
         Secrets that do not exist are recorded as reported; they are not an error.
 
-        Clients send at most 50 secrets per call and split larger sets into several calls.
+        Entries the caller cannot read are skipped, not rejected. A request carries at most 500 secrets.
       parameters:
         - $ref: '#/components/parameters/WorkloadHeader'
         - $ref: '#/components/parameters/UserAgentHeader'
@@ -59,13 +59,13 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               examples:
                 tooManySecrets:
-                  summary: More than 50 secrets
+                  summary: More than 500 secrets
                   value:
                     message: Validation failed
                     code: BAD_REQUEST
                     violations:
                       - field: secrets
-                        message: Must contain between 1 and 50 entries
+                        message: Must contain between 1 and 500 entries
                 missingWorkload:
                   summary: Grayskull-Workload header missing
                   value:
@@ -136,7 +136,7 @@ components:
         secrets:
           type: array
           minItems: 1
-          maxItems: 50
+          maxItems: 500
           items:
             $ref: '#/components/schemas/HeldSecret'
 
@@ -160,6 +160,12 @@ components:
           format: int32
           minimum: 1
           description: The newest version of the secret the workload holds.
+          example: 7
+        refreshHookAppliedVersion:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Newest version a refresh hook succeeded for. Omitted when no hook is registered.
           example: 7
 
     ErrorResponse:

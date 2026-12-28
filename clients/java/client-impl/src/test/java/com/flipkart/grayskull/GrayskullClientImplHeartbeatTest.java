@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Heartbeat behaviour of {@link GrayskullClientImpl} against a fake server. */
@@ -113,7 +114,7 @@ class GrayskullClientImplHeartbeatTest {
         assertEquals("proj", secrets.get(0).get("projectId").asText());
         assertEquals("db-password", secrets.get(0).get("secretName").asText());
         assertEquals(7, secrets.get(0).get("version").asInt());
-        assertEquals(false, secrets.get(0).get("refreshHook").asBoolean());
+        assertFalse(secrets.get(0).has("refreshHookAppliedVersion"));
     }
 
     @Test
@@ -153,11 +154,11 @@ class GrayskullClientImplHeartbeatTest {
             for (RecordedRequest hb : heartbeats) {
                 JsonNode secrets = objectMapper.readTree(hb.getBody().clone().readUtf8()).get("secrets");
                 reported = secrets.get(0).get("version").asInt();
-                hook = secrets.get(0).get("refreshHook").asBoolean();
+                hook = secrets.get(0).has("refreshHookAppliedVersion");
             }
             Thread.sleep(50);
         }
         assertEquals(8, reported);
-        assertTrue(hook, "refreshHook is true once a hook is registered");
+        assertTrue(hook, "refreshHookAppliedVersion is sent once a hook is registered");
     }
 }

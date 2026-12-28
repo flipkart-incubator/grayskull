@@ -1,6 +1,7 @@
 package com.flipkart.grayskull.models.request;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -25,7 +26,8 @@ public final class HeartbeatRequest {
         private final String secretName;
         /** Newest version this instance holds. */
         private final int version;
-        /** Whether a refresh hook is registered for this secret. */
-        private final boolean refreshHook;
+        /** Newest version delivered to the refresh hook; null when no hook is registered. */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private final Integer refreshHookAppliedVersion;
     }
 }

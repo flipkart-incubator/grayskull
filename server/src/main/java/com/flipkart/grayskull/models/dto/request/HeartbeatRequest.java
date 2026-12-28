@@ -16,7 +16,7 @@ import java.util.List;
 public class HeartbeatRequest {
 
     @NotNull
-    @Size(min = 1, max = 50, message = "Must contain between 1 and 50 entries")
+    @Size(min = 1, max = 500, message = "Must contain between 1 and 500 entries")
     @Valid
     private List<HeldSecret> secrets;
 }

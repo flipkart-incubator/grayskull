@@ -35,9 +35,17 @@ class HeartbeatRequestValidationTest {
     }
 
     @Test
-    void hookOnlySecret_withVersionZero_isValid() {
+    void versionZero_isRejected() {
         HeartbeatRequest request = new HeartbeatRequest(List.of(new HeldSecret("p", "s", 0, 0)));
-        assertTrue(validator.validate(request).isEmpty());
+        assertFalse(validator.validate(request).isEmpty());
+    }
+
+    @Test
+    void moreThan500Entries_isRejected() {
+        List<HeldSecret> many = java.util.stream.IntStream.range(0, 501)
+                .mapToObj(i -> new HeldSecret("p", "s" + i, 1, null)).toList();
+        assertFalse(validator.validate(new HeartbeatRequest(many)).isEmpty());
+        assertTrue(validator.validate(new HeartbeatRequest(many.subList(0, 500))).isEmpty());
     }
 
     @Test

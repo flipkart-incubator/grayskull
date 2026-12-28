@@ -133,17 +133,26 @@ public class GrayskullSecurity {
     }
 
     /**
-     * Batch authorization for the secrets reported in a heartbeat: the caller may report only
-     * secrets it is allowed to read.
+     * The heartbeat entries the caller may read; unreadable entries are dropped, not an error.
+     * Tries one bulk check first and checks entry by entry only when it denies.
      *
      * @param secrets the reported secrets.
      * @param action  The action to authorize.
-     * @return {@code true} if authorized for all secrets, {@code false} on first denial.
+     * @return the readable entries, in order.
      */
-    public boolean hasPermissionForHeldSecrets(List<HeldSecret> secrets, String action) {
-        return bulkAuthorize(secrets.stream()
+    public List<HeldSecret> filterAuthorizedHeldSecrets(List<HeldSecret> secrets, String action) {
+        if (bulkAuthorize(refs(secrets), action)) {
+            return secrets;
+        }
+        return secrets.stream()
+                .filter(secret -> bulkAuthorize(refs(List.of(secret)), action))
+                .toList();
+    }
+
+    private static List<String[]> refs(List<HeldSecret> secrets) {
+        return secrets.stream()
                 .map(secret -> new String[]{secret.getProjectId(), secret.getSecretName()})
-                .toList(), action);
+                .toList();
     }
 
     private boolean bulkAuthorize(List<String[]> projectAndSecretNames, String action) {

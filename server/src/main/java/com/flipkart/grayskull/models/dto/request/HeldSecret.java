@@ -22,9 +22,9 @@ public class HeldSecret {
     @Size(max = 255)
     private String secretName;
 
-    /** Newest version held; 0 for a hook-only secret not yet fetched. */
+    /** Newest version held. */
     @NotNull
-    @Min(0)
+    @Min(1)
     private Integer version;
 
     /** Newest version a refresh hook succeeded for; null when no hook is registered. */

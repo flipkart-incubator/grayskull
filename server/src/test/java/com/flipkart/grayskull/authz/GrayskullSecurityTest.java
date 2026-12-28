@@ -323,34 +323,30 @@ class GrayskullSecurityTest {
     }
 
     @Test
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    void hasPermissionForHeldSecrets_PassesAllSecretsToBulkApi_AndMakesNoDbCalls() {
+    void filterAuthorizedHeldSecrets_AllReadable_ReturnsAllWithOneBulkCall() {
         SecurityContextHolder.getContext().setAuthentication(authentication);
-        ArgumentCaptor<List<AuthorizationContext>> captor = ArgumentCaptor.forClass((Class) List.class);
-        when(authorizationProvider.bulkAuthorize(captor.capture(), eq("secrets.read.value"))).thenReturn(true);
-
+        when(authorizationProvider.bulkAuthorize(any(), eq("secrets.read.value"))).thenReturn(true);
         List<HeldSecret> secrets = List.of(
                 new HeldSecret("proj-a", "secret-1", 1, 1),
                 new HeldSecret("proj-b", "secret-2", 2, null));
 
-        assertTrue(grayskullSecurity.hasPermissionForHeldSecrets(secrets, "secrets.read.value"));
-
-        List<AuthorizationContext> forwarded = captor.getValue();
-        assertEquals(2, forwarded.size());
-        assertEquals("proj-a", forwarded.get(0).getProjectId());
-        assertEquals(Optional.of("secret-1"), forwarded.get(0).getSecretName());
-        assertEquals("proj-b", forwarded.get(1).getProjectId());
-        assertEquals(Optional.of("secret-2"), forwarded.get(1).getSecretName());
+        assertEquals(secrets, grayskullSecurity.filterAuthorizedHeldSecrets(secrets, "secrets.read.value"));
+        verify(authorizationProvider, times(1)).bulkAuthorize(any(), eq("secrets.read.value"));
         verifyNoInteractions(projectRepository);
         verifyNoInteractions(secretRepository);
     }
 
     @Test
-    void hasPermissionForHeldSecrets_WhenBulkDenies_ReturnsFalse() {
+    void filterAuthorizedHeldSecrets_DropsOnlyUnreadableEntries() {
         SecurityContextHolder.getContext().setAuthentication(authentication);
-        when(authorizationProvider.bulkAuthorize(any(), eq("secrets.read.value"))).thenReturn(false);
+        when(authorizationProvider.bulkAuthorize(any(), eq("secrets.read.value"))).thenAnswer(inv -> {
+            List<AuthorizationContext> ctx = inv.getArgument(0);
+            return ctx.stream().noneMatch(c -> "proj-b".equals(c.getProjectId()));
+        });
+        HeldSecret readable = new HeldSecret("proj-a", "s1", 1, null);
+        HeldSecret denied = new HeldSecret("proj-b", "s2", 1, null);
 
-        assertFalse(grayskullSecurity.hasPermissionForHeldSecrets(
-                List.of(new HeldSecret("proj-a", "s1", 1, null)), "secrets.read.value"));
+        assertEquals(List.of(readable),
+                grayskullSecurity.filterAuthorizedHeldSecrets(List.of(readable, denied), "secrets.read.value"));
     }
 }

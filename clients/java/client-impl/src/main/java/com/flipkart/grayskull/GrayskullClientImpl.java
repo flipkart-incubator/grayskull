@@ -116,10 +116,11 @@ public final class GrayskullClientImpl implements GrayskullClient {
             if (separator <= 0 || separator == secretRef.length() - 1) {
                 continue;
             }
-            int version = Math.max(seen.getValue(), refreshPoller.lastKnownVersion(secretRef));
+            int hookVersion = refreshPoller.lastKnownVersion(secretRef);
+            int version = Math.max(seen.getValue(), hookVersion);
             entries.add(new HeartbeatRequest.HeldSecret(
                     secretRef.substring(0, separator), secretRef.substring(separator + 1), version,
-                    refreshPoller.hasHook(secretRef)));
+                    refreshPoller.hasHook(secretRef) ? hookVersion : null));
         }
         return entries;
     }
