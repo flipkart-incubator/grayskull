@@ -9,7 +9,6 @@ import lombok.NoArgsConstructor;
 
 import java.util.List;
 
-/** Body of {@code POST /v1/client/heartbeat}: the secrets a workload holds. */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

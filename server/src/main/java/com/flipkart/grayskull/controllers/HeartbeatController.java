@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** Records the secrets, and their versions, that a workload holds. */
 @RestController
 @RequestMapping("/v1/client/heartbeat")
 @RequiredArgsConstructor
@@ -37,7 +36,7 @@ public class HeartbeatController {
             @RequestHeader(value = WORKLOAD_HEADER, required = false) @Size(max = 512) String workload,
             HttpServletRequest httpRequest,
             @Valid @RequestBody HeartbeatRequest request) {
-        // An entry is recorded only if the caller can read that secret; the others are skipped.
+        // entries the caller cannot read are skipped
         List<HeldSecret> readable = grayskullSecurity.filterReadable(request.getSecrets(), READ_ACTION);
         if (!readable.isEmpty()) {
             heartbeatService.recordHeartbeat(workload, httpRequest.getRemoteAddr(), readable);

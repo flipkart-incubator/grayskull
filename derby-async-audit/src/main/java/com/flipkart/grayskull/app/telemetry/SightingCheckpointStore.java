@@ -1,9 +1,9 @@
 package com.flipkart.grayskull.app.telemetry;
 
-/** The id of the last {@code access_events} row flushed, kept per pod so it survives a restart. */
+/** The id of the last {@code access_events} row flushed, per pod. */
 public interface SightingCheckpointStore {
 
-    /** The checkpoint for the pod, 0 when there is none. */
+    /** 0 when there is none. */
     long load(String nodeName);
 
     void save(String nodeName, long logId);

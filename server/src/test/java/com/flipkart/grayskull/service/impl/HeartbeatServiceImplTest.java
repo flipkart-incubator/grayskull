@@ -20,14 +20,16 @@ class HeartbeatServiceImplTest {
     private final AuthnUtil authnUtil = mock(AuthnUtil.class);
     private final HeartbeatServiceImpl service = new HeartbeatServiceImpl(recorder, authnUtil);
 
+    @SuppressWarnings("unchecked")
     private List<SightingEvent> recorded(int expected) {
-        ArgumentCaptor<SightingEvent> captor = ArgumentCaptor.forClass(SightingEvent.class);
-        verify(recorder, times(expected)).record(captor.capture());
-        return captor.getAllValues();
+        ArgumentCaptor<List<SightingEvent>> captor = ArgumentCaptor.forClass(List.class);
+        verify(recorder).recordAll(captor.capture());
+        assertThat(captor.getValue()).hasSize(expected);
+        return captor.getValue();
     }
 
     @Test
-    @DisplayName("Pod: one heartbeat event per entry, workload from the header, host from the client address")
+    @DisplayName("Pod: one event per entry, workload from the header, host from the client address")
     void podHeartbeat() {
         when(authnUtil.getCurrentUsername()).thenReturn("service:payment-api");
 

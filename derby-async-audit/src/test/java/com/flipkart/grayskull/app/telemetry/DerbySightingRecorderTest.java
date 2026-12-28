@@ -10,11 +10,15 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class DerbySightingRecorderTest {
 
@@ -28,7 +32,7 @@ class DerbySightingRecorderTest {
         connection = DriverManager.getConnection("jdbc:derby:memory:rec-" + UUID.randomUUID() + ";create=true");
         recorder = new DerbySightingRecorder(connection, objectMapper, meterRegistry);
         recorder.init();
-        recorder.init(); // table already exists is fine
+        recorder.init();
     }
 
     private static SightingEvent event(int version) {
@@ -61,6 +65,25 @@ class DerbySightingRecorderTest {
         recorder.record(event(7));
         recorder.record(event(7));
         assertEquals(2, rows());
+    }
+
+    @Test
+    void recordAllInsertsEveryEventInOneCall() throws Exception {
+        recorder.recordAll(List.of(event(1), event(2), event(3)));
+        assertEquals(3, rows());
+    }
+
+    @Test
+    void aBatchThatCannotBeSerializedInsertsNothingAndKeepsAutocommit() throws Exception {
+        ObjectMapper failing = mock(ObjectMapper.class);
+        when(failing.writeValueAsString(any())).thenReturn("{}").thenThrow(new IllegalStateException("boom"));
+        DerbySightingRecorder flaky = new DerbySightingRecorder(connection, failing, meterRegistry);
+
+        assertDoesNotThrow(() -> flaky.recordAll(List.of(event(1), event(2))));
+
+        assertEquals(0, rows());
+        assertTrue(connection.getAutoCommit());
+        assertEquals(1.0, meterRegistry.counter(DerbySightingRecorder.ERROR_METRIC, "exception", "IllegalStateException").count());
     }
 
     @Test

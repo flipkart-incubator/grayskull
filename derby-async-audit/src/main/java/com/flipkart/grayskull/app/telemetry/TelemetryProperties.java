@@ -6,7 +6,7 @@ import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
-/** Settings for recording sightings. The Derby directory and node name come from {@code audit.*}. */
+/** The Derby directory and node name come from {@code audit.*}; the flush interval from {@code telemetry.sightings.flush-interval} (30s). */
 @Getter
 @Setter
 @Validated

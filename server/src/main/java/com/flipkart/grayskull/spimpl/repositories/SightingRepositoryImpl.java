@@ -25,7 +25,6 @@ public class SightingRepositoryImpl implements SightingRepository {
 
     private final MongoTemplate mongoTemplate;
 
-    /** Who still holds version N, and which sightings are stale. The unique {@code _id} index is implicit. */
     @PostConstruct
     void ensureIndexes() {
         mongoTemplate.indexOps(SIGHTINGS).createIndex(
@@ -58,7 +57,7 @@ public class SightingRepositoryImpl implements SightingRepository {
         if (sighting.getRefreshHookAppliedVersion() != null) {
             update.max("refresh_hook_applied_version", sighting.getRefreshHookAppliedVersion());
         }
-        // A heartbeat that reports a refresh hook upgrades the consumption; a plain read never downgrades it.
+        // a hook report upgrades consumption; a plain report never downgrades it
         if (Sighting.SDK_HOOK.equals(sighting.getConsumption())) {
             update.set("consumption", sighting.getConsumption());
         } else {

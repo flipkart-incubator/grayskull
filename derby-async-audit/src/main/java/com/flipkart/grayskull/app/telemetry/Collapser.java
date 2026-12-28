@@ -7,10 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Collapses rows with the same key (workload + secret + version) into one before the upsert. Keeps the earliest and
- * latest time and the highest hook version.
- */
+/** Collapses rows with the same workload, secret and version into one. */
 final class Collapser {
 
     private Collapser() {
@@ -55,10 +52,7 @@ final class Collapser {
         return event.getProjectId() + '|' + event.getSecretName() + '|' + event.getVersion() + '|' + callerKey(event);
     }
 
-    /**
-     * Identifies the caller: {@code cluster/ns/kind/name} for an SDK in a pod, {@code principal@host} otherwise.
-     * Fields are as sent; a missing one is empty.
-     */
+    /** {@code cluster/ns/kind/name} for a pod, {@code principal@host} otherwise; a missing field is empty. */
     static String callerKey(SightingEvent event) {
         if (event.getCaller() == SightingEvent.Caller.SDK_POD) {
             return nz(event.getCluster()) + '/' + nz(event.getNs()) + '/' + nz(event.getKind()) + '/' + nz(event.getName());

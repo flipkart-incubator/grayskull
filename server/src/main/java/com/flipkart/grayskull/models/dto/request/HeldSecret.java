@@ -8,7 +8,6 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/** One secret in a heartbeat: the version held and its refresh hook's applied version. */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -22,12 +21,11 @@ public class HeldSecret {
     @Size(max = 255)
     private String secretName;
 
-    /** Newest version held. */
     @NotNull
     @Min(1)
     private Integer version;
 
-    /** Newest version a refresh hook succeeded for; null when no hook is registered. */
+    /** Null when no refresh hook is registered. */
     @Min(0)
     private Integer refreshHookAppliedVersion;
 }

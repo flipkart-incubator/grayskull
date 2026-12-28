@@ -24,24 +24,24 @@ public class HeartbeatServiceImpl implements HeartbeatService {
     public void recordHeartbeat(String workloadHeader, String clientHost, List<HeldSecret> secrets) {
         WorkloadHeader workload = WorkloadHeader.parse(workloadHeader);
         String principal = authnUtil.getCurrentUsername();
-        // SDK on a VM reports its hostname in the header; everyone else is seen from the client address.
+        // a VM reports its hostname in the header; everyone else is seen from the client address
         String host = workload.caller() == SightingEvent.Caller.SDK_VM ? workload.vmHost() : clientHost;
         long now = clock.millis();
-        for (HeldSecret secret : secrets) {
-            sightingRecorder.record(SightingEvent.builder()
-                    .caller(workload.caller())
-                    .projectId(secret.getProjectId())
-                    .secretName(secret.getSecretName())
-                    .version(secret.getVersion())
-                    .refreshHookAppliedVersion(secret.getRefreshHookAppliedVersion())
-                    .cluster(workload.cluster())
-                    .ns(workload.ns())
-                    .kind(workload.kind())
-                    .name(workload.name())
-                    .principal(principal)
-                    .host(host)
-                    .timestamp(now)
-                    .build());
-        }
+        sightingRecorder.recordAll(secrets.stream()
+                .map(secret -> SightingEvent.builder()
+                        .caller(workload.caller())
+                        .projectId(secret.getProjectId())
+                        .secretName(secret.getSecretName())
+                        .version(secret.getVersion())
+                        .refreshHookAppliedVersion(secret.getRefreshHookAppliedVersion())
+                        .cluster(workload.cluster())
+                        .ns(workload.ns())
+                        .kind(workload.kind())
+                        .name(workload.name())
+                        .principal(principal)
+                        .host(host)
+                        .timestamp(now)
+                        .build())
+                .toList());
     }
 }

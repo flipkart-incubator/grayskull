@@ -17,6 +17,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.stream.IntStream;
 
 import static com.flipkart.grayskull.service.utils.SecretProviderConstants.PROVIDER_SELF;
 
@@ -140,14 +141,7 @@ public class GrayskullSecurity {
         return authorizationProvider.bulkAuthorize(contexts, action);
     }
 
-    /**
-     * The heartbeat entries the caller may read; the others are dropped, not an error.
-     * One bulk check covers the usual all-readable case; only when it denies are entries checked one by one.
-     *
-     * @param secrets the reported secrets.
-     * @param action  The action to authorize.
-     * @return the readable entries, in order.
-     */
+    /** The heartbeat entries the caller may read: one bulk check, then entry by entry only if it denies. */
     public List<HeldSecret> filterReadable(List<HeldSecret> secrets, String action) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         List<AuthorizationContext> contexts = secrets.stream()
@@ -159,7 +153,7 @@ public class GrayskullSecurity {
         if (authorizationProvider.bulkAuthorize(contexts, action)) {
             return secrets;
         }
-        return java.util.stream.IntStream.range(0, secrets.size())
+        return IntStream.range(0, secrets.size())
                 .filter(i -> authorizationProvider.isAuthorized(contexts.get(i), action))
                 .mapToObj(secrets::get)
                 .toList();

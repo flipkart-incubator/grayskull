@@ -14,11 +14,9 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 
-/**
- * Request path of the telemetry middleware: inserts one row into the local Derby {@code access_events} table.
- * Never throws and never waits on MongoDB; {@link SightingFlusher} moves the rows on.
- */
+/** Inserts events into the local Derby {@code access_events} table; never throws and never waits on MongoDB. */
 @Slf4j
 public class DerbySightingRecorder implements SightingRecorder {
 
@@ -59,14 +57,42 @@ public class DerbySightingRecorder implements SightingRecorder {
 
     @Override
     public void record(SightingEvent event) {
-        try {
-            try (PreparedStatement statement = connection.prepareStatement("INSERT INTO access_events (event) VALUES (?)")) {
+        recordAll(List.of(event));
+    }
+
+    /** One transaction for the whole list; synchronized because the connection is shared by request threads. */
+    @Override
+    public synchronized void recordAll(List<SightingEvent> events) {
+        try (PreparedStatement statement = connection.prepareStatement("INSERT INTO access_events (event) VALUES (?)")) {
+            for (SightingEvent event : events) {
                 statement.setString(1, objectMapper.writeValueAsString(event));
-                statement.execute();
+                statement.addBatch();
             }
+            connection.setAutoCommit(false);
+            statement.executeBatch();
+            connection.commit();
         } catch (Exception e) {
-            log.error("Failed to record sighting", e);
+            rollback();
+            log.error("Failed to record sightings", e);
             meterRegistry.counter(ERROR_METRIC, "exception", e.getClass().getSimpleName()).increment();
+        } finally {
+            restoreAutoCommit();
+        }
+    }
+
+    private void rollback() {
+        try {
+            connection.rollback();
+        } catch (SQLException e) {
+            log.warn("Rollback failed", e);
+        }
+    }
+
+    private void restoreAutoCommit() {
+        try {
+            connection.setAutoCommit(true);
+        } catch (SQLException e) {
+            log.warn("Could not restore autocommit", e);
         }
     }
 }

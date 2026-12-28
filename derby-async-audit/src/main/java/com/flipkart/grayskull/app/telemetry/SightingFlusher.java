@@ -21,11 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Flush path: reads rows after this pod's checkpoint, collapses them, upserts them into {@code sightings}, saves the
- * checkpoint in MongoDB and deletes the flushed rows. A row sent twice (crash between upsert and checkpoint) is
- * harmless because the upsert is idempotent.
- */
+/** Moves rows after the checkpoint from Derby to {@code sightings}; a re-sent row is harmless because the upsert is idempotent. */
 @Slf4j
 public class SightingFlusher {
 
@@ -61,7 +57,7 @@ public class SightingFlusher {
         this.meterRegistry = meterRegistry;
     }
 
-    /** Flushes one batch of at most {@code batchSize} rows; returns how many rows it read. */
+    /** Flushes one batch; returns how many rows it read. */
     public int flushOnce() throws SQLException {
         long checkpoint = readCheckpoint();
         List<SightingEvent> events = new ArrayList<>();
@@ -78,7 +74,7 @@ public class SightingFlusher {
                     try {
                         events.add(objectMapper.readValue(resultSet.getString(2), SightingEvent.class));
                     } catch (Exception e) {
-                        // A row that cannot be read never will; skip it so it does not block the rows behind it.
+                        // never readable: skip it so it does not block the rows behind it
                         log.error("Skipping unreadable access event {}", maxId, e);
                         meterRegistry.counter(FLUSH_ERROR_METRIC, "exception", "deserialize").increment();
                     }
@@ -106,7 +102,7 @@ public class SightingFlusher {
             SightingEvent event = group.event;
             String secretId = secretIds.get(secretKey(event.getProjectId(), event.getSecretName()));
             if (secretId == null) {
-                continue; // the secret is gone or never existed: nothing to attribute the read to
+                continue; // secret is gone or never existed
             }
             sightings.add(toSighting(group, secretId));
         }
@@ -166,7 +162,7 @@ public class SightingFlusher {
         checkpointStore.save(nodeName, maxId);
     }
 
-    /** If the Derby directory was wiped the ids restart at 1, so a checkpoint ahead of every row would skip them all. */
+    /** A wiped Derby directory restarts ids at 1, so a checkpoint ahead of every row would skip them all. */
     private void resetCheckpointIfStale(long checkpoint) throws SQLException {
         if (checkpoint == 0) {
             return;

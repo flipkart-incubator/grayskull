@@ -7,7 +7,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 
-/** A workload that holds a version of a secret: one record per workload, secret and version. */
+/** A workload holding a version of a secret: one record per workload, secret and version. */
 @Data
 @Builder(toBuilder = true)
 @NoArgsConstructor
@@ -25,13 +25,12 @@ public class Sighting {
     private String secretRef;
     private int version;
     private Workload workload;
-    /** One of {@link #SDK_HOOK}, {@link #SDK_NO_HOOK}, {@link #VM}, {@link #API}. */
     private String consumption;
     private Integer refreshHookAppliedVersion;
     private Instant firstSeen;
     private Instant lastSeen;
 
-    /** Workload as sent. VM and API callers only have a name, {@code principal@host}. */
+    /** As sent; VM and API callers only have a {@code principal@host} name. */
     @Data
     @Builder
     @NoArgsConstructor

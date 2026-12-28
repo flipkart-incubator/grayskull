@@ -9,7 +9,7 @@ import org.springframework.data.mongodb.core.query.Update;
 
 import java.time.Instant;
 
-/** Checkpoints in the {@code sighting_checkpoint} collection, one document per pod. */
+/** One document per pod in {@code sighting_checkpoint}. */
 @RequiredArgsConstructor
 public class MongoSightingCheckpointStore implements SightingCheckpointStore {
 

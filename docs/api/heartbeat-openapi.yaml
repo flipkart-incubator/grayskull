@@ -2,10 +2,7 @@ openapi: 3.0.3
 info:
   title: Grayskull Heartbeat API
   version: 1.0.0
-  description: |
-    Lets SDK clients report which secrets, at which versions, a running workload holds.
-    The server reads no secret data, decrypts nothing and writes no audit entries. Each entry becomes a
-    sighting (one per workload, secret and version); `lastSeen` drives the stale and unused-secret checks.
+  description: Report which secret versions a workload currently holds.
 servers:
   - url: https://service.grayskull-prod.fkcloud.in
     description: Production
@@ -20,15 +17,7 @@ paths:
       tags: [Heartbeat]
       operationId: recordHeartbeat
       summary: Record the secrets a workload currently holds
-      description: |
-        Records one sighting per `(workload, secret, version)` and refreshes its `lastSeen`.
-        The call is idempotent: repeating it only refreshes `lastSeen`.
-        Entries the caller cannot read, or whose secret does not exist, are skipped, not rejected.
-        Recording is asynchronous: the response does not wait for the write to MongoDB.
-        A request carries at most 500 secrets.
-
-        The workload comes from `Grayskull-Workload`: `v1::<cluster>::<namespace>::<kind>::<name>` for an SDK
-        in a pod, a hostname for an SDK on a VM, absent for a raw API caller (recorded as `principal@host`).
+      description: Idempotent and async; entries the caller cannot read or that do not exist are skipped.
       parameters:
         - $ref: '#/components/parameters/WorkloadHeader'
         - $ref: '#/components/parameters/RequestIdHeader'
@@ -51,9 +40,7 @@ paths:
         '204':
           description: Heartbeat accepted.
         '400':
-          description: >-
-            The request failed validation: blank projectId or secretName, version below 1,
-            or more than 500 entries.
+          description: Validation failed.
           content:
             application/json:
               schema:
@@ -88,9 +75,7 @@ components:
       name: Grayskull-Workload
       in: header
       required: false
-      description: >-
-        Identity of the calling workload, as sent by the SDK on every request. Stored as sent,
-        even when incomplete.
+      description: 'Pod: v1::cluster::namespace::kind::name; VM: hostname; absent: raw API caller.'
       schema:
         type: string
         maxLength: 512
@@ -140,9 +125,7 @@ components:
           type: integer
           format: int32
           minimum: 0
-          description: >-
-            Newest version a refresh hook succeeded for; tells whether a rotation reached the running
-            process. Omitted when no hook is registered.
+          description: Newest version a refresh hook succeeded for.
           example: 7
     ErrorResponse:
       type: object
