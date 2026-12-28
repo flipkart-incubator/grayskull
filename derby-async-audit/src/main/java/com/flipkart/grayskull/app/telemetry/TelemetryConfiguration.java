@@ -20,9 +20,9 @@ public class TelemetryConfiguration {
 
     @Bean
     @Primary
-    public SightingRecorder derbySightingRecorder(AuditProperties auditProperties, TelemetryProperties properties,
-                                                  ObjectMapper objectMapper, MeterRegistry meterRegistry) throws SQLException {
-        return new DerbySightingRecorder(auditProperties, properties, objectMapper, meterRegistry);
+    public SightingRecorder derbySightingRecorder(AuditProperties auditProperties, ObjectMapper objectMapper,
+                                                  MeterRegistry meterRegistry) throws SQLException {
+        return new DerbySightingRecorder(auditProperties, objectMapper, meterRegistry);
     }
 
     @Bean

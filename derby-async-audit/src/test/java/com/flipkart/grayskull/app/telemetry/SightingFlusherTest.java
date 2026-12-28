@@ -1,7 +1,6 @@
 package com.flipkart.grayskull.app.telemetry;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.flipkart.grayskull.spi.models.K8sSecretRef;
 import com.flipkart.grayskull.spi.models.Secret;
 import com.flipkart.grayskull.spi.models.Sighting;
 import com.flipkart.grayskull.spi.models.SightingEvent;
@@ -41,7 +40,7 @@ class SightingFlusherTest {
     @BeforeEach
     void setUp() throws SQLException {
         connection = DriverManager.getConnection("jdbc:derby:memory:flush-" + UUID.randomUUID() + ";create=true");
-        recorder = new DerbySightingRecorder(connection, new TelemetryProperties(), objectMapper, new SimpleMeterRegistry());
+        recorder = new DerbySightingRecorder(connection, objectMapper, new SimpleMeterRegistry());
         recorder.init();
         flusher = new SightingFlusher(connection, "node-1", 2, objectMapper, checkpointStore, secretRepository,
                 sightingRepository, new SimpleMeterRegistry());
@@ -50,7 +49,7 @@ class SightingFlusherTest {
     }
 
     private static SightingEvent.SightingEventBuilder heartbeat(long ts, int version) {
-        return SightingEvent.builder().source(SightingEvent.Source.HEARTBEAT).caller(SightingEvent.Caller.SDK_POD)
+        return SightingEvent.builder().caller(SightingEvent.Caller.SDK_POD)
                 .projectId("p").secretName("s").version(version).timestamp(ts)
                 .cluster("hyd-prod").ns("payments").kind("Deployment").name("payment-api")
                 .principal("sdk-app").host("10.0.0.1");
@@ -112,27 +111,6 @@ class SightingFlusherTest {
 
         assertEquals(Sighting.API, SightingFlusher.consumption(SightingEvent.Caller.API, null));
         assertEquals(Sighting.SDK_NO_HOOK, SightingFlusher.consumption(SightingEvent.Caller.SDK_POD, null));
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void webhookRowsGoToTheK8sSecretMappingNotToSightings() throws Exception {
-        recorder.record(SightingEvent.builder().source(SightingEvent.Source.WEBHOOK).caller(SightingEvent.Caller.WEBHOOK)
-                .projectId("p").secretName("s").version(7).timestamp(9_000)
-                .cluster("hyd-prod").ns("payments").k8sSecretName("payment-db").build());
-
-        flusher.flushOnce();
-
-        ArgumentCaptor<List<K8sSecretRef>> captor = ArgumentCaptor.forClass(List.class);
-        verify(sightingRepository).upsertK8sSecrets(captor.capture());
-        K8sSecretRef ref = captor.getValue().get(0);
-        assertEquals("sec-1", ref.getSecretRef());
-        assertEquals("payment-db", ref.getName());
-        assertEquals(7, ref.getVersion());
-        assertEquals(K8sSecretRef.SOURCE_WEBHOOK, ref.getSource());
-        ArgumentCaptor<List<Sighting>> sightings = ArgumentCaptor.forClass(List.class);
-        verify(sightingRepository).upsertSightings(sightings.capture());
-        assertEquals(0, sightings.getValue().size());
     }
 
     @Test

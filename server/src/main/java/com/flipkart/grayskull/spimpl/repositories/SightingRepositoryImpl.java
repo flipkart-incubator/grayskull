@@ -1,6 +1,5 @@
 package com.flipkart.grayskull.spimpl.repositories;
 
-import com.flipkart.grayskull.spi.models.K8sSecretRef;
 import com.flipkart.grayskull.spi.models.Sighting;
 import com.flipkart.grayskull.spi.repositories.SightingRepository;
 import jakarta.annotation.PostConstruct;
@@ -17,14 +16,12 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 
-/** Writes {@code sightings} and {@code k8s_secret_mapping}; every write is an idempotent upsert. */
+/** Writes {@code sightings}; the write is an idempotent upsert. */
 @Repository
 @RequiredArgsConstructor
 public class SightingRepositoryImpl implements SightingRepository {
 
     static final String SIGHTINGS = "sightings";
-    static final String K8S_SECRET_MAPPING = "k8s_secret_mapping";
-    private static final String K8S_SECRETS = "k8s_secrets";
 
     private final MongoTemplate mongoTemplate;
 
@@ -83,42 +80,5 @@ public class SightingRepositoryImpl implements SightingRepository {
         if (value != null) {
             document.append(key, value);
         }
-    }
-
-    /**
-     * One entry per (cluster, ns, name) in the secret's {@code k8s_secrets}. Ordered, because each ref is three steps:
-     * make sure the document exists, update the entry if it is there and not newer, else push it.
-     */
-    @Override
-    public void upsertK8sSecrets(List<K8sSecretRef> refs) {
-        if (refs.isEmpty()) {
-            return;
-        }
-        BulkOperations bulk = mongoTemplate.bulkOps(BulkOperations.BulkMode.ORDERED, K8S_SECRET_MAPPING);
-        for (K8sSecretRef ref : refs) {
-            Criteria sameEntry = Criteria.where("cluster").is(ref.getCluster())
-                    .and("ns").is(ref.getNs()).and("name").is(ref.getName());
-            Criteria olderEntry = Criteria.where("cluster").is(ref.getCluster())
-                    .and("ns").is(ref.getNs()).and("name").is(ref.getName())
-                    .and("last_seen").lte(ref.getLastSeen());
-            bulk.upsert(Query.query(Criteria.where("_id").is(ref.getSecretRef())),
-                    new Update().setOnInsert(K8S_SECRETS, List.of()));
-            bulk.updateOne(Query.query(Criteria.where("_id").is(ref.getSecretRef())
-                            .and(K8S_SECRETS).elemMatch(olderEntry)),
-                    new Update()
-                            .set(K8S_SECRETS + ".$.version", ref.getVersion())
-                            .set(K8S_SECRETS + ".$.last_seen", ref.getLastSeen())
-                            .set(K8S_SECRETS + ".$.source", ref.getSource()));
-            bulk.updateOne(Query.query(Criteria.where("_id").is(ref.getSecretRef())
-                            .and(K8S_SECRETS).not().elemMatch(sameEntry)),
-                    new Update().push(K8S_SECRETS, new Document()
-                            .append("cluster", ref.getCluster())
-                            .append("ns", ref.getNs())
-                            .append("name", ref.getName())
-                            .append("version", ref.getVersion())
-                            .append("last_seen", ref.getLastSeen())
-                            .append("source", ref.getSource())));
-        }
-        bulk.execute();
     }
 }

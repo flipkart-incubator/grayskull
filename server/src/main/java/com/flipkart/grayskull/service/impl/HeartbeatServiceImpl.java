@@ -29,7 +29,6 @@ public class HeartbeatServiceImpl implements HeartbeatService {
         long now = clock.millis();
         for (HeldSecret secret : secrets) {
             sightingRecorder.record(SightingEvent.builder()
-                    .source(SightingEvent.Source.HEARTBEAT)
                     .caller(workload.caller())
                     .projectId(secret.getProjectId())
                     .secretName(secret.getSecretName())

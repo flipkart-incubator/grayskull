@@ -16,8 +16,8 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 /**
- * Request path of the telemetry middleware: checks the seen cache, then inserts one row into the local Derby
- * {@code access_events} table. Never throws and never waits on MongoDB; {@link SightingFlusher} moves the rows on.
+ * Request path of the telemetry middleware: inserts one row into the local Derby {@code access_events} table.
+ * Never throws and never waits on MongoDB; {@link SightingFlusher} moves the rows on.
  */
 @Slf4j
 public class DerbySightingRecorder implements SightingRecorder {
@@ -28,20 +28,16 @@ public class DerbySightingRecorder implements SightingRecorder {
     private final Connection connection;
     private final ObjectMapper objectMapper;
     private final MeterRegistry meterRegistry;
-    private final SeenCache seenCache;
 
-    public DerbySightingRecorder(AuditProperties auditProperties, TelemetryProperties properties,
-                                 ObjectMapper objectMapper, MeterRegistry meterRegistry) throws SQLException {
-        this(DriverManager.getConnection(auditProperties.getDerbyUrl()), properties, objectMapper, meterRegistry);
+    public DerbySightingRecorder(AuditProperties auditProperties, ObjectMapper objectMapper,
+                                 MeterRegistry meterRegistry) throws SQLException {
+        this(DriverManager.getConnection(auditProperties.getDerbyUrl()), objectMapper, meterRegistry);
     }
 
-    DerbySightingRecorder(Connection connection, TelemetryProperties properties, ObjectMapper objectMapper,
-                          MeterRegistry meterRegistry) {
+    DerbySightingRecorder(Connection connection, ObjectMapper objectMapper, MeterRegistry meterRegistry) {
         this.connection = connection;
         this.objectMapper = objectMapper;
         this.meterRegistry = meterRegistry;
-        this.seenCache = new SeenCache(properties.getSeenCacheTtl().toNanos(), properties.getSeenCacheMaxSize(),
-                System::nanoTime);
     }
 
     @PostConstruct
@@ -64,10 +60,6 @@ public class DerbySightingRecorder implements SightingRecorder {
     @Override
     public void record(SightingEvent event) {
         try {
-            // Only batch is polled on a timer, so only batch items repeat; heartbeat and reads always record.
-            if (event.getSource() == SightingEvent.Source.BATCH && !seenCache.shouldRecord(cacheKey(event))) {
-                return;
-            }
             try (PreparedStatement statement = connection.prepareStatement("INSERT INTO access_events (event) VALUES (?)")) {
                 statement.setString(1, objectMapper.writeValueAsString(event));
                 statement.execute();
@@ -76,9 +68,5 @@ public class DerbySightingRecorder implements SightingRecorder {
             log.error("Failed to record sighting", e);
             meterRegistry.counter(ERROR_METRIC, "exception", e.getClass().getSimpleName()).increment();
         }
-    }
-
-    static String cacheKey(SightingEvent event) {
-        return Collapser.callerKey(event) + '|' + event.getProjectId() + '|' + event.getSecretName() + '|' + event.getVersion();
     }
 }

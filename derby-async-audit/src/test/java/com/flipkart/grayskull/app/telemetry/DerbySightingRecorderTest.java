@@ -26,13 +26,13 @@ class DerbySightingRecorderTest {
     @BeforeEach
     void setUp() throws SQLException {
         connection = DriverManager.getConnection("jdbc:derby:memory:rec-" + UUID.randomUUID() + ";create=true");
-        recorder = new DerbySightingRecorder(connection, new TelemetryProperties(), objectMapper, meterRegistry);
+        recorder = new DerbySightingRecorder(connection, objectMapper, meterRegistry);
         recorder.init();
         recorder.init(); // table already exists is fine
     }
 
-    private static SightingEvent event(SightingEvent.Source source, int version) {
-        return SightingEvent.builder().source(source).caller(SightingEvent.Caller.SDK_POD).projectId("p")
+    private static SightingEvent event(int version) {
+        return SightingEvent.builder().caller(SightingEvent.Caller.SDK_POD).projectId("p")
                 .secretName("s").version(version).cluster("c").ns("n").kind("Deployment").name("app")
                 .principal("sdk-app").host("10.0.0.1").timestamp(1_000).build();
     }
@@ -46,7 +46,7 @@ class DerbySightingRecorderTest {
 
     @Test
     void recordInsertsTheEventAsJson() throws Exception {
-        recorder.record(event(SightingEvent.Source.HEARTBEAT, 7));
+        recorder.record(event(7));
 
         try (ResultSet rs = connection.createStatement().executeQuery("SELECT event FROM access_events")) {
             assertTrue(rs.next());
@@ -57,24 +57,16 @@ class DerbySightingRecorderTest {
     }
 
     @Test
-    void repeatedBatchItemsAreDroppedButANewVersionIsNot() throws Exception {
-        recorder.record(event(SightingEvent.Source.BATCH, 7));
-        recorder.record(event(SightingEvent.Source.BATCH, 7));
-        recorder.record(event(SightingEvent.Source.BATCH, 8));
-        assertEquals(2, rows());
-    }
-
-    @Test
-    void heartbeatsAreNeverDropped() throws Exception {
-        recorder.record(event(SightingEvent.Source.HEARTBEAT, 7));
-        recorder.record(event(SightingEvent.Source.HEARTBEAT, 7));
+    void everyHeartbeatIsRecorded() throws Exception {
+        recorder.record(event(7));
+        recorder.record(event(7));
         assertEquals(2, rows());
     }
 
     @Test
     void aFailureIsCountedNeverThrown() throws Exception {
         connection.close();
-        assertDoesNotThrow(() -> recorder.record(event(SightingEvent.Source.HEARTBEAT, 7)));
+        assertDoesNotThrow(() -> recorder.record(event(7)));
         assertEquals(1.0, meterRegistry.counter(DerbySightingRecorder.ERROR_METRIC, "exception", "SQLNonTransientConnectionException").count());
     }
 }

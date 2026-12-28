@@ -37,7 +37,6 @@ class HeartbeatServiceImplTest {
 
         List<SightingEvent> events = recorded(2);
         SightingEvent first = events.get(0);
-        assertThat(first.getSource()).isEqualTo(SightingEvent.Source.HEARTBEAT);
         assertThat(first.getCaller()).isEqualTo(SightingEvent.Caller.SDK_POD);
         assertThat(first.getProjectId()).isEqualTo("payments");
         assertThat(first.getSecretName()).isEqualTo("db-password");

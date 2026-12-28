@@ -2,7 +2,6 @@ package com.flipkart.grayskull.app.telemetry;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flipkart.grayskull.app.audit.AuditProperties;
-import com.flipkart.grayskull.spi.models.K8sSecretRef;
 import com.flipkart.grayskull.spi.models.Secret;
 import com.flipkart.grayskull.spi.models.Sighting;
 import com.flipkart.grayskull.spi.models.SightingEvent;
@@ -23,9 +22,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Flush path: reads rows after this pod's checkpoint, collapses them, upserts them into {@code sightings} and
- * {@code k8s_secret_mapping}, saves the checkpoint in MongoDB and deletes the flushed rows. A row sent twice (crash
- * between upsert and checkpoint) is harmless because the upserts are idempotent.
+ * Flush path: reads rows after this pod's checkpoint, collapses them, upserts them into {@code sightings}, saves the
+ * checkpoint in MongoDB and deletes the flushed rows. A row sent twice (crash between upsert and checkpoint) is
+ * harmless because the upsert is idempotent.
  */
 @Slf4j
 public class SightingFlusher {
@@ -103,24 +102,15 @@ public class SightingFlusher {
         List<Collapser.Group> groups = Collapser.collapse(events);
         Map<String, String> secretIds = resolveSecretIds(groups);
         List<Sighting> sightings = new ArrayList<>();
-        List<K8sSecretRef> k8sSecrets = new ArrayList<>();
         for (Collapser.Group group : groups) {
             SightingEvent event = group.event;
             String secretId = secretIds.get(secretKey(event.getProjectId(), event.getSecretName()));
             if (secretId == null) {
                 continue; // the secret is gone or never existed: nothing to attribute the read to
             }
-            if (event.getCaller() == SightingEvent.Caller.WEBHOOK) {
-                k8sSecrets.add(K8sSecretRef.builder()
-                        .secretRef(secretId).cluster(event.getCluster()).ns(event.getNs()).name(event.getK8sSecretName())
-                        .version(group.latestVersion).lastSeen(Instant.ofEpochMilli(group.lastSeen))
-                        .source(K8sSecretRef.SOURCE_WEBHOOK).build());
-            } else {
-                sightings.add(toSighting(group, secretId));
-            }
+            sightings.add(toSighting(group, secretId));
         }
         sightingRepository.upsertSightings(sightings);
-        sightingRepository.upsertK8sSecrets(k8sSecrets);
     }
 
     static Sighting toSighting(Collapser.Group group, String secretId) {
