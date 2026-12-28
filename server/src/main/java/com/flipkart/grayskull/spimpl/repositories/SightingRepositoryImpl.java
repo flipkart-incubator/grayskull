@@ -2,7 +2,6 @@ package com.flipkart.grayskull.spimpl.repositories;
 
 import com.flipkart.grayskull.spi.models.Sighting;
 import com.flipkart.grayskull.spi.repositories.SightingRepository;
-import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.bson.Document;
 import org.springframework.data.domain.Sort;
@@ -15,6 +14,7 @@ import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Writes {@code sightings}; the write is an idempotent upsert. */
 @Repository
@@ -25,7 +25,9 @@ public class SightingRepositoryImpl implements SightingRepository {
 
     private final MongoTemplate mongoTemplate;
 
-    @PostConstruct
+    // untested: lazy index creation needs Mongo; covered by integration runs
+    private final AtomicBoolean indexesEnsured = new AtomicBoolean();
+
     void ensureIndexes() {
         mongoTemplate.indexOps(SIGHTINGS).createIndex(
                 new Index().on("secret_ref", Sort.Direction.ASC).on("version", Sort.Direction.ASC).named("secret_ref_version_idx"));
@@ -37,6 +39,10 @@ public class SightingRepositoryImpl implements SightingRepository {
     public void upsertSightings(List<Sighting> sightings) {
         if (sightings.isEmpty()) {
             return;
+        }
+        if (!indexesEnsured.get()) {
+            ensureIndexes();
+            indexesEnsured.set(true);
         }
         BulkOperations bulk = mongoTemplate.bulkOps(BulkOperations.BulkMode.UNORDERED, SIGHTINGS);
         for (Sighting sighting : sightings) {

@@ -15,6 +15,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -56,7 +57,7 @@ class SightingFlusherTest {
     }
 
     private int rows() throws SQLException {
-        try (ResultSet rs = connection.createStatement().executeQuery("SELECT COUNT(*) FROM access_events")) {
+        try (Statement st = connection.createStatement(); ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM access_events")) {
             rs.next();
             return rs.getInt(1);
         }
@@ -116,7 +117,9 @@ class SightingFlusherTest {
     @Test
     void unknownSecretsAreDroppedAndUnreadableRowsDoNotBlockTheRest() throws Exception {
         when(secretRepository.findActiveByProjectAndNames(any())).thenReturn(List.of());
-        connection.createStatement().execute("INSERT INTO access_events (event) VALUES ('not json')");
+        try (Statement st = connection.createStatement()) {
+            st.execute("INSERT INTO access_events (event) VALUES ('not json')");
+        }
         recorder.record(heartbeat(1, 1).build());
 
         assertEquals(2, flusher.flushOnce());

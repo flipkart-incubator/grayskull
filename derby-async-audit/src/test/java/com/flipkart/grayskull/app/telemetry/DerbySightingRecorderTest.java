@@ -10,6 +10,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.UUID;
 
@@ -42,7 +43,7 @@ class DerbySightingRecorderTest {
     }
 
     private int rows() throws SQLException {
-        try (ResultSet rs = connection.createStatement().executeQuery("SELECT COUNT(*) FROM access_events")) {
+        try (Statement st = connection.createStatement(); ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM access_events")) {
             rs.next();
             return rs.getInt(1);
         }
@@ -52,7 +53,7 @@ class DerbySightingRecorderTest {
     void recordInsertsTheEventAsJson() throws Exception {
         recorder.record(event(7));
 
-        try (ResultSet rs = connection.createStatement().executeQuery("SELECT event FROM access_events")) {
+        try (Statement st = connection.createStatement(); ResultSet rs = st.executeQuery("SELECT event FROM access_events")) {
             assertTrue(rs.next());
             SightingEvent stored = objectMapper.readValue(rs.getString(1), SightingEvent.class);
             assertEquals(7, stored.getVersion());

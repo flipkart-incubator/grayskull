@@ -201,6 +201,6 @@ def test_reads_keep_working_when_the_heartbeat_endpoint_is_missing(make_client, 
     assert client.get_secret(f"{unique}:db").private_part == "s3cret"
 
 
-def test_server_without_heartbeat_endpoint_answers_404(admin):
-    status, _ = admin.call("POST", "/v1/client/heartbeat", {"secrets": []})
-    assert status in (404, 405)  # flip GRAYSKULL_IT_HEARTBEAT_STUB=0 once this starts passing as 2xx
+def test_server_accepts_a_heartbeat(admin, unique):
+    status, _ = admin.call("POST", "/v1/client/heartbeat", {"secrets": [{"projectId": unique, "secretName": "db", "version": 1}]})
+    assert status == 204
