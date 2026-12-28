@@ -3,11 +3,20 @@ package com.flipkart.grayskull.spimpl.repositories;
 import com.flipkart.grayskull.spi.models.Sighting;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.mongodb.core.BulkOperations;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.index.IndexOperations;
 
 import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class SightingRepositoryImplTest {
 
@@ -42,5 +51,29 @@ class SightingRepositoryImplTest {
         assertThat(update.get("$set", Document.class)).containsEntry("consumption", Sighting.SDK_HOOK);
         assertThat(update.get("$max", Document.class)).containsEntry("refresh_hook_applied_version", 7);
         assertThat(update.get("$setOnInsert", Document.class)).doesNotContainKey("consumption");
+    }
+
+    @Test
+    void upsertingNothingTouchesNoMongo() {
+        MongoTemplate template = mock(MongoTemplate.class);
+        new SightingRepositoryImpl(template).upsertSightings(List.of());
+        verifyNoInteractions(template);
+    }
+
+    @Test
+    void upsertsEverySightingInOneBulkAndCreatesIndexesOnce() {
+        MongoTemplate template = mock(MongoTemplate.class);
+        BulkOperations bulk = mock(BulkOperations.class);
+        when(template.bulkOps(BulkOperations.BulkMode.UNORDERED, "sightings")).thenReturn(bulk);
+        when(template.indexOps("sightings")).thenReturn(mock(IndexOperations.class));
+        SightingRepositoryImpl repository = new SightingRepositoryImpl(template);
+        Sighting podWithGaps = sighting(Sighting.SDK_NO_HOOK, null).workload(new Sighting.Workload("c", null, null, "app")).build();
+
+        repository.upsertSightings(List.of(sighting(Sighting.VM, null).build(), podWithGaps));
+        repository.upsertSightings(List.of(podWithGaps));
+
+        verify(bulk, times(3)).upsert(any(org.springframework.data.mongodb.core.query.Query.class), any(org.springframework.data.mongodb.core.query.Update.class));
+        verify(bulk, times(2)).execute();
+        verify(template, times(2)).indexOps("sightings");
     }
 }

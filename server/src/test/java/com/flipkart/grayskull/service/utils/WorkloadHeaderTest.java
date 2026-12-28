@@ -38,4 +38,11 @@ class WorkloadHeaderTest {
         assertEquals(Caller.API, WorkloadHeader.parse(null).caller());
         assertEquals(Caller.API, WorkloadHeader.parse("  ").caller());
     }
+
+    @Test
+    void blankPartsBecomeNull() {
+        WorkloadHeader header = WorkloadHeader.parse("v1::c:: ::Deployment::app");
+        assertNull(header.ns());
+        assertEquals("app", header.name());
+    }
 }
