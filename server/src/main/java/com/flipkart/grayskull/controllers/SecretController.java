@@ -8,6 +8,7 @@ import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
 import com.flipkart.grayskull.models.dto.request.UpdateProviderMetaRequest;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.*;
+import jakarta.servlet.http.HttpServletRequest;
 import com.flipkart.grayskull.spi.MetadataValidator;
 import com.flipkart.grayskull.spi.models.enums.LifecycleState;
 import com.flipkart.grayskull.service.interfaces.SecretService;
@@ -72,7 +73,8 @@ public class SecretController {
     @PreAuthorize("@grayskullSecurity.hasPermission(#projectId, #secretName, 'secrets.read.value')")
     public ResponseTemplate<SecretDataResponse> readSecretValue(
             @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
-            @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName) {
+            @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName,
+            HttpServletRequest request) {
         SecretDataResponse response = secretService.readSecretValue(projectId, secretName);
         readAuditLogger.log(AuditIds.current(), AuditAction.READ_SECRET, projectId, secretName, response.getDataVersion(), response.getPublicPart());
         return ResponseTemplate.success(response, "Successfully read secret value.");
@@ -143,7 +145,8 @@ public class SecretController {
             @PathVariable("projectId") @NotBlank @Size(max = 255) String projectId,
             @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName,
             @PathVariable("version") @Min(1) int version,
-            @RequestParam(name = "state", required = false) Optional<LifecycleState> state) {
+            @RequestParam(name = "state", required = false) Optional<LifecycleState> state,
+            HttpServletRequest request) {
         SecretDataVersionResponse response = secretService.getSecretDataVersion(projectId, secretName, version, state);
         readAuditLogger.log(AuditIds.current(), AuditAction.READ_SECRET_VERSION, projectId, secretName, response.getDataVersion(), response.getPublicPart());
         return ResponseTemplate.success(response, "Successfully retrieved secret version.");

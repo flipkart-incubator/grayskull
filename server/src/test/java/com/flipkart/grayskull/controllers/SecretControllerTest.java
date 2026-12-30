@@ -3,6 +3,7 @@ package com.flipkart.grayskull.controllers;
 import com.flipkart.grayskull.audit.AuditAction;
 import com.flipkart.grayskull.audit.AuditConstants;
 import com.flipkart.grayskull.audit.ReadAuditLogger;
+import org.springframework.mock.web.MockHttpServletRequest;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
 import com.flipkart.grayskull.models.dto.response.SecretDataResponse;
@@ -63,7 +64,7 @@ class SecretControllerTest {
         when(requestUtils.getRemoteIPs()).thenReturn(expectedIps);
 
         // Act
-        var result = secretController.readSecretValue(PROJECT_ID, SECRET_NAME);
+        var result = secretController.readSecretValue(PROJECT_ID, SECRET_NAME, new MockHttpServletRequest());
 
         // Assert
         assertThat(result.getData()).isEqualTo(expectedResponse);
@@ -92,7 +93,7 @@ class SecretControllerTest {
         when(requestUtils.getRemoteIPs()).thenReturn(expectedIps);
 
         // Act
-        var result = secretController.getSecretDataVersion(PROJECT_ID, SECRET_NAME, 5, Optional.empty());
+        var result = secretController.getSecretDataVersion(PROJECT_ID, SECRET_NAME, 5, Optional.empty(), new MockHttpServletRequest());
 
         // Assert
         assertThat(result.getData()).isEqualTo(expectedResponse);
