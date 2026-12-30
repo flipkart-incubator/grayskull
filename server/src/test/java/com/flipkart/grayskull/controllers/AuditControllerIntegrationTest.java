@@ -16,7 +16,9 @@ import java.time.temporal.ChronoUnit;
 
 import static com.flipkart.grayskull.controllers.GrayskullUserRequestPostProcessor.user;
 import static org.hamcrest.Matchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
@@ -48,6 +50,48 @@ class AuditControllerIntegrationTest extends BaseIntegrationTest {
         ResultActions result = super.performUpgradeSecret(projectId, secretName, newSecretValue, username);
         relayer.tick();
         return result;
+    }
+
+    @Nested
+    @DisplayName("Rollback, reactivate and delete audits")
+    class LifecycleAuditTests {
+
+        @Test
+        @DisplayName("Should audit rollback, delete and reactivate, each with its own audit id")
+        void shouldAuditRollbackDeleteAndReactivate() throws Exception {
+            final String projectId = "project-lifecycle-audits";
+            final String secretName = "lifecycle-secret";
+
+            performCreateSecret(projectId, secretName, "v1", ADMIN_USER).andExpect(status().isOk());
+            performUpgradeSecret(projectId, secretName, "v2", ADMIN_USER).andExpect(status().isOk());
+            mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/rollback", projectId, secretName)
+                            .with(user(ADMIN_USER))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"targetVersion\":1}"))
+                    .andExpect(status().isOk());
+            mockMvc.perform(delete("/v1/projects/{projectId}/secrets/{secretName}", projectId, secretName)
+                            .with(user(ADMIN_USER)))
+                    .andExpect(status().isOk());
+            mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/reactivate", projectId, secretName)
+                            .with(user(ADMIN_USER)))
+                    .andExpect(status().isOk());
+            relayer.tick(); // the write operations above were not followed by a relayer run
+
+            for (AuditAction action : new AuditAction[]{AuditAction.CREATE_SECRET, AuditAction.UPGRADE_SECRET_DATA,
+                    AuditAction.ROLLBACK_SECRET_DATA, AuditAction.DELETE_SECRET, AuditAction.REACTIVATE_SECRET}) {
+                mockMvc.perform(get("/v1/audit/projects/{projectId}", projectId)
+                                .with(user(ADMIN_USER))
+                                .param("action", action.name()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.total", is(1)))
+                        .andExpect(jsonPath("$.data.entries[0].resourceName", is(secretName)));
+            }
+            // one audit per operation; the unique audit_id column would reject a repeated id
+            mockMvc.perform(get("/v1/audit/projects/{projectId}", projectId).with(user(ADMIN_USER)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total", is(5)))
+                    .andExpect(jsonPath("$.data.entries[*].id", hasSize(5)));
+        }
     }
 
     @Nested

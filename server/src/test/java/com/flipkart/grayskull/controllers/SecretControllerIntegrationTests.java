@@ -1,6 +1,8 @@
 package com.flipkart.grayskull.controllers;
 
 import com.flipkart.grayskull.BaseIntegrationTest;
+import com.flipkart.grayskull.audit.relay.AuditOutboxRelayer;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -18,6 +20,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * and database interactions using a real, ephemeral MongoDB database via Testcontainers.
  */
 class SecretControllerIntegrationTests extends BaseIntegrationTest {
+
+    @Autowired
+    private AuditOutboxRelayer relayer;
 
     private static final String ADMIN_USER = "admin";
     private static final String EDITOR_USER = "editor";
@@ -601,6 +606,7 @@ class SecretControllerIntegrationTests extends BaseIntegrationTest {
             performListSecrets(projectId, ADMIN_USER, "state=DISABLED")
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.total").value(0));
+            relayer.tick(); // write audits reach MySQL through the outbox relayer
             mockMvc.perform(get("/v1/audit/projects/{projectId}?action=REACTIVATE_SECRET", projectId).with(user(ADMIN_USER)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.entries[0].resourceName").value(secretName));
