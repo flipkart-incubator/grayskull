@@ -27,4 +27,12 @@ public interface SecretDataRepository {
      * @return An Optional containing the secret data if found.
      */
     Optional<SecretData> getBySecretIdAndDataVersion(String secretId, long dataVersion);
+
+    /**
+     * Gets the secret data with the highest data version for a secret, in a single query.
+     *
+     * @param secretId The ID of the parent Secret.
+     * @return An Optional containing the highest-version secret data, or empty if none is stored.
+     */
+    Optional<SecretData> getLatestBySecretId(String secretId);
 }

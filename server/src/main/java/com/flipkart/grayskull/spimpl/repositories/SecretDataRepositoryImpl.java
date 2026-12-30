@@ -27,6 +27,11 @@ public class SecretDataRepositoryImpl implements SecretDataRepository {
     }
 
     @Override
+    public Optional<SecretData> getLatestBySecretId(String secretId) {
+        return mongoRepository.findFirstBySecretIdOrderByDataVersionDesc(secretId).map(entity -> entity);
+    }
+
+    @Override
     @SuppressWarnings("unchecked")
     public <S extends SecretData> S save(S entity) {
         if (!(entity instanceof SecretDataEntity)) {

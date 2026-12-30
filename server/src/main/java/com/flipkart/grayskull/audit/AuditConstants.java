@@ -42,5 +42,11 @@ public class AuditConstants {
      * Resource type for secret entities.
      */
     public static final String RESOURCE_TYPE_SECRET = "SECRET";
-    
+
+    /**
+     * Rollback audit metadata keys.
+     */
+    public static final String ROLLBACK_FROM_KEY = "from";
+    public static final String ROLLBACK_TO_KEY = "to";
+
 }

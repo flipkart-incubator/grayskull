@@ -11,6 +11,7 @@ import com.flipkart.grayskull.spi.repositories.ProjectRepository;
 import com.flipkart.grayskull.spi.repositories.SecretProviderRepository;
 import com.flipkart.grayskull.spi.repositories.SecretRepository;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.access.AccessDeniedException;
@@ -43,6 +44,12 @@ class GrayskullSecurityTest {
             .name("test-secret")
             .projectId("test-project")
             .build();
+
+    @BeforeEach
+    void setUp() {
+        // other test classes may leave a (mocked) SecurityContext on this thread
+        SecurityContextHolder.clearContext();
+    }
 
     @AfterEach
     void tearDown() {
@@ -319,5 +326,49 @@ class GrayskullSecurityTest {
         assertTrue(grayskullSecurity.hasPermissionForSecrets(entries, "secrets.read.value"));
         verify(authorizationProvider, times(1))
                 .bulkAuthorize(any(), eq("secrets.read.value"));
+    }
+
+    @Test
+    void checkProviderMetaUpdateAuthorization_NoActorOnExternalProviderSecret_ReturnsFalse() {
+        SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("admin", null));
+        when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.of(Secret.builder().provider("prov").build()));
+        assertFalse(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
+    }
+
+    @Test
+    void checkProviderMetaUpdateAuthorization_NoActorOnSelfSecret_ReturnsTrue() {
+        SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("admin", null));
+        when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.of(Secret.builder().provider(PROVIDER_SELF).build()));
+        assertTrue(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
+    }
+
+    @Test
+    void checkProviderMetaUpdateAuthorization_ActorOwnsSecretProvider_ReturnsTrue() {
+        SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("user", "prov-principal"));
+        when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.of(Secret.builder().provider("prov").build()));
+        when(secretProviderRepository.findByName("prov")).thenReturn(Optional.of(SecretProvider.builder().name("prov").principal("prov-principal").build()));
+        assertTrue(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
+    }
+
+    @Test
+    void checkProviderMetaUpdateAuthorization_ActorIsDifferentProvider_ReturnsFalse() {
+        SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("user", "other-principal"));
+        when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.of(Secret.builder().provider("prov").build()));
+        when(secretProviderRepository.findByName("prov")).thenReturn(Optional.of(SecretProvider.builder().name("prov").principal("prov-principal").build()));
+        assertFalse(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
+    }
+
+    @Test
+    void checkProviderMetaUpdateAuthorization_ActorOnSelfSecret_ReturnsTrue() {
+        SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("user", "prov-principal"));
+        when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.of(Secret.builder().provider(PROVIDER_SELF).build()));
+        assertTrue(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
+    }
+
+    @Test
+    void checkProviderMetaUpdateAuthorization_SecretMissing_ReturnsTrue() {
+        SecurityContextHolder.getContext().setAuthentication(new GrayskullAuthentication("user", "prov-principal"));
+        when(secretRepository.findByProjectIdAndName("p", "s")).thenReturn(Optional.empty());
+        assertTrue(grayskullSecurity.checkProviderMetaUpdateAuthorization("p", "s"));
     }
 }
