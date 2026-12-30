@@ -26,6 +26,8 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
     private final ObjectMapper objectMapper;
     private final MeterRegistry meterRegistry;
     private final AuditFlushStore auditFlushStore;
+    /** Highest buffer row id already stored; kept here, so a flush never asks the audit store where it stopped. */
+    private long flushedUpTo;
 
     public DerbyAsyncAuditLogger(AuditProperties auditProperties, ObjectMapper objectMapper, MeterRegistry meterRegistry, AuditFlushStore auditFlushStore) throws SQLException {
         this.connection = DriverManager.getConnection(auditProperties.getDerbyUrl());
@@ -43,15 +45,6 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
             if (!TABLE_ALREADY_EXISTS.equals(e.getSQLState())) {
                 throw e;
             }
-        }
-
-        // Reset on every startup: a new buffer numbers its rows from 1 again, so a checkpoint left by a previous
-        // buffer would make the flush skip rows. Rows re-sent from a reused buffer are skipped as duplicates.
-        String nodeName = auditProperties.getNodeName();
-        try {
-            auditFlushStore.deleteCheckpoint(nodeName);
-        } catch (Exception e) {
-            throw new SQLException("checkpoint reset failed; audit buffer cannot initialize", e);
         }
     }
 
@@ -82,14 +75,15 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
     /**
      * Flushes one batch of buffered entries to the {@link AuditFlushStore}. The store saves the entries and the
      * node checkpoint atomically; the rows are deleted from Derby only after that succeeds, so a crash in between
-     * only re-sends rows, which the store skips as duplicates.
+     * only re-sends rows, which the store skips as duplicates. This pod never needs MySQL to start or to know where
+     * it stopped: it resumes from its own position, and after a restart it re-sends whatever is still buffered.
      *
      * @return number of entries flushed; 0 when the buffer is empty
      */
     public int commitBatchToDb() throws SQLException, JsonProcessingException {
         String nodeName = auditProperties.getNodeName();
-        long maxId = auditFlushStore.lastFlushedId(nodeName);
-        log.info("fetching {} audit entries from checkpoint {}", auditProperties.getBatchSize(), maxId);
+        long maxId = flushedUpTo;
+        log.info("fetching {} audit entries after buffer row {}", auditProperties.getBatchSize(), maxId);
         List<AuditEntry> auditEntries = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement("SELECT id, event FROM audits WHERE id > ? ORDER BY id FETCH FIRST ? ROWS ONLY")) {
             statement.setLong(1, maxId);
@@ -100,13 +94,17 @@ public class DerbyAsyncAuditLogger implements AsyncAuditLogger {
                 maxId = resultSet.getLong(1);
                 String eventSting = resultSet.getString(2);
                 AuditEntry auditEntry = objectMapper.readValue(eventSting, AuditEntry.class);
-                auditEntry.getMetadata().put("logId", nodeName + "." + maxId + "." + auditEntry.getTimestamp());
+                if (auditEntry.getId() == null) {
+                    // buffered before audits carried an id: the store derives a stable id from this
+                    auditEntry.getMetadata().put(AuditFlushStore.LOG_ID_KEY, nodeName + "." + maxId + "." + auditEntry.getTimestamp());
+                }
                 auditEntries.add(auditEntry);
             }
         }
-        log.info("found {} entries. storing them to db. current checkpoint is {}", auditEntries.size(), maxId);
+        log.info("found {} entries. storing them to db. buffer position is {}", auditEntries.size(), maxId);
         if (!auditEntries.isEmpty()) {
             auditFlushStore.commitBatch(nodeName, auditEntries, maxId);
+            flushedUpTo = maxId;
             try (PreparedStatement statement = connection.prepareStatement("DELETE FROM audits WHERE id <= ?")) {
                 statement.setLong(1, maxId);
                 statement.execute();

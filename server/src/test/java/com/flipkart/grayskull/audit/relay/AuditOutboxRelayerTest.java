@@ -51,11 +51,12 @@ class AuditOutboxRelayerTest {
         AuditOutboxEntity c = entry("c");
         when(outboxRepository.findPending(eq(2), any())).thenReturn(List.of(a, b)).thenReturn(List.of(c));
         when(outboxRepository.deleteSyncedBefore(any())).thenReturn(4L);
+        when(auditStore.insertIsolatingBadRows(anyCollection())).thenReturn(new MysqlAuditStore.InsertResult(2, List.of()));
 
         relayer.tick();
 
-        verify(auditStore).insertMissing(List.of(a, b));
-        verify(auditStore).insertMissing(List.of(c));
+        verify(auditStore).insertIsolatingBadRows(List.of(a, b));
+        verify(auditStore).insertIsolatingBadRows(List.of(c));
         verify(outboxRepository).markSynced(eq(List.of("a", "b")), any());
         verify(outboxRepository).markSynced(eq(List.of("c")), any());
         assertThat(meterRegistry.counter("audit.relayer.runs").count()).isEqualTo(1);
@@ -64,13 +65,16 @@ class AuditOutboxRelayerTest {
     }
 
     @Test
-    void tick_insertFailure_leavesBatchPendingForNextRun_andStillPurges() {
+    void tick_mysqlUnavailable_stopsTheRun_leavesBatchPending_andStillPurges() {
         AuditOutboxEntity a = entry("a");
-        when(outboxRepository.findPending(eq(2), any())).thenReturn(List.of(a));
-        doThrow(new DataAccessResourceFailureException("mysql down")).when(auditStore).insertMissing(anyCollection());
+        AuditOutboxEntity b = entry("b");
+        when(outboxRepository.findPending(eq(2), any())).thenReturn(List.of(a, b));
+        doThrow(new DataAccessResourceFailureException("mysql down")).when(auditStore).insertIsolatingBadRows(anyCollection());
 
         relayer.tick();
 
+        verify(auditStore, times(1)).insertIsolatingBadRows(anyCollection());
+        verify(outboxRepository, never()).recordFailure(any(), any());
         verify(outboxRepository, never()).markSynced(anyCollection(), any());
         verify(outboxRepository).deleteSyncedBefore(any());
         assertThat(meterRegistry.counter("audit.relayer.failures").count()).isEqualTo(1);
@@ -81,8 +85,8 @@ class AuditOutboxRelayerTest {
         AuditOutboxEntity good = entry("good");
         AuditOutboxEntity bad = entry("bad");
         when(outboxRepository.findPending(eq(2), any())).thenReturn(List.of(bad, good)).thenReturn(List.of());
-        doThrow(new DataIntegrityViolationException("Data too long")).when(auditStore).insertMissing(List.of(bad, good));
-        doThrow(new DataIntegrityViolationException("Data too long")).when(auditStore).insertMissing(List.of(bad));
+        when(auditStore.insertIsolatingBadRows(List.of(bad, good))).thenReturn(new MysqlAuditStore.InsertResult(1,
+                List.of(new MysqlAuditStore.RejectedEntry(bad, new DataIntegrityViolationException("Data too long")))));
         when(outboxRepository.recordFailure(eq("bad"), contains("Data too long"))).thenReturn(1);
 
         relayer.tick();
@@ -100,40 +104,14 @@ class AuditOutboxRelayerTest {
     void tick_badRowFailingForTheThirdTime_isParkedAsFailed() {
         AuditOutboxEntity bad = entry("bad");
         when(outboxRepository.findPending(eq(2), any())).thenReturn(List.of(bad)).thenReturn(List.of());
-        doThrow(new DataIntegrityViolationException("Data too long")).when(auditStore).insertMissing(anyCollection());
+        when(auditStore.insertIsolatingBadRows(anyCollection())).thenReturn(new MysqlAuditStore.InsertResult(0,
+                List.of(new MysqlAuditStore.RejectedEntry(bad, new DataIntegrityViolationException("Data too long")))));
         when(outboxRepository.recordFailure(eq("bad"), any())).thenReturn(3);
 
         relayer.tick();
 
         verify(outboxRepository).markFailed("bad");
         assertThat(meterRegistry.counter("audit.relayer.parked").count()).isEqualTo(1);
-    }
-
-    @Test
-    void tick_mysqlDownDuringRowByRowRetry_parksNothing() {
-        AuditOutboxEntity a = entry("a");
-        AuditOutboxEntity b = entry("b");
-        when(outboxRepository.findPending(eq(2), any())).thenReturn(List.of(a, b));
-        doThrow(new DataIntegrityViolationException("bad")).when(auditStore).insertMissing(List.of(a, b));
-        doThrow(new DataAccessResourceFailureException("mysql down")).when(auditStore).insertMissing(List.of(a));
-
-        relayer.tick();
-
-        verify(outboxRepository, never()).recordFailure(any(), any());
-        verify(outboxRepository, never()).markSynced(anyCollection(), any());
-        assertThat(meterRegistry.counter("audit.relayer.failures").count()).isEqualTo(1);
-    }
-
-    @Test
-    void tick_transientBatchFailure_doesNotRetryRowByRow() {
-        AuditOutboxEntity a = entry("a");
-        AuditOutboxEntity b = entry("b");
-        when(outboxRepository.findPending(eq(2), any())).thenReturn(List.of(a, b));
-        doThrow(new DataAccessResourceFailureException("mysql down")).when(auditStore).insertMissing(List.of(a, b));
-
-        relayer.tick();
-
-        verify(auditStore, times(1)).insertMissing(anyCollection());
     }
 
     @Test

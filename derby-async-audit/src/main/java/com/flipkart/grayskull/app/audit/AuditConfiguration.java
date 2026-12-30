@@ -25,7 +25,7 @@ public class AuditConfiguration {
     @Bean
     @Primary
     public AsyncAuditLogger derbyAsyncAuditLogger(AuditProperties auditProperties, ObjectMapper objectMapper, MeterRegistry meterRegistry, AuditFlushStore auditFlushStore) throws SQLException, IOException {
-        new DerbyStaleDataCleaner(auditFlushStore, auditProperties).cleanStaleData();
+        new DerbyStaleDataCleaner(auditFlushStore, auditProperties, meterRegistry).cleanStaleData();
         return new DerbyAsyncAuditLogger(auditProperties, objectMapper, meterRegistry, auditFlushStore);
     }
 

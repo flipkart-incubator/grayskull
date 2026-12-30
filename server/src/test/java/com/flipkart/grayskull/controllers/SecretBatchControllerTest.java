@@ -2,6 +2,7 @@ package com.flipkart.grayskull.controllers;
 
 import com.flipkart.grayskull.audit.AuditAction;
 import com.flipkart.grayskull.audit.AuditConstants;
+import com.flipkart.grayskull.audit.ReadAuditLogger;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.models.dto.request.BatchGetSecretsRequest;
 import com.flipkart.grayskull.models.dto.request.SecretVersionEntry;
@@ -31,7 +32,7 @@ class SecretBatchControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new SecretBatchController(secretService, asyncAuditLogger, requestUtils);
+        controller = new SecretBatchController(secretService, new ReadAuditLogger(asyncAuditLogger, requestUtils));
         SecurityContextHolder.setContext(new SecurityContextImpl(new GrayskullAuthentication("user", "actor-name")));
     }
 

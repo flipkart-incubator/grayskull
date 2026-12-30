@@ -7,6 +7,7 @@ import net.javacrumbs.shedlock.core.LockProvider;
 import net.javacrumbs.shedlock.provider.mongo.MongoLockProvider;
 import net.javacrumbs.shedlock.spring.annotation.EnableSchedulerLock;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.orm.jpa.JpaProperties;
 import org.springframework.boot.orm.jpa.EntityManagerFactoryBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -17,6 +18,7 @@ import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 import javax.sql.DataSource;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -33,6 +35,7 @@ import java.util.Map;
         entityManagerFactoryRef = MysqlAuditConfiguration.ENTITY_MANAGER_FACTORY,
         transactionManagerRef = MysqlAuditConfiguration.TRANSACTION_MANAGER)
 @EnableScheduling
+// required by ShedLock; every job here sets its own lockAtMostFor, so this only covers locks added later
 @EnableSchedulerLock(defaultLockAtMostFor = "PT10M")
 public class MysqlAuditConfiguration {
 
@@ -42,16 +45,19 @@ public class MysqlAuditConfiguration {
 
     @Bean(ENTITY_MANAGER_FACTORY)
     LocalContainerEntityManagerFactoryBean auditEntityManagerFactory(EntityManagerFactoryBuilder builder, DataSource dataSource,
-                                                                      MysqlAuditProperties properties) {
+                                                                      JpaProperties jpaProperties) {
+        Map<String, Object> hibernate = new HashMap<>(Map.of(
+                // the tables are created outside the application (DDL in classpath:db/audit)
+                "hibernate.hbm2ddl.auto", "none",
+                "hibernate.jdbc.batch_size", 500,
+                "hibernate.order_inserts", true,
+                "hibernate.jdbc.time_zone", "UTC"));
+        // builder properties win over spring.jpa.properties.*, so apply those on top of the defaults above
+        hibernate.putAll(jpaProperties.getProperties());
         return builder.dataSource(dataSource)
                 .packages(AuditEntryRow.class)
                 .persistenceUnit(PERSISTENCE_UNIT)
-                .properties(Map.of(
-                        // the tables are created outside the application (DDL in classpath:db/audit)
-                        "hibernate.hbm2ddl.auto", "none",
-                        "hibernate.jdbc.batch_size", properties.getInsertBatchSize(),
-                        "hibernate.order_inserts", true,
-                        "hibernate.jdbc.time_zone", "UTC"))
+                .properties(hibernate)
                 .build();
     }
 

@@ -6,7 +6,10 @@ import com.flipkart.grayskull.audit.mysql.repository.AuditEntryRowRepository;
 import com.flipkart.grayskull.audit.relay.AuditOutboxRelayer;
 import com.flipkart.grayskull.entities.AuditOutboxEntity;
 import com.flipkart.grayskull.entities.AuditSyncStatus;
+import com.flipkart.grayskull.mappers.AuditOutboxMapper;
+import com.flipkart.grayskull.spi.AuditFlushStore;
 import com.flipkart.grayskull.spi.models.AuditEntry;
+import com.flipkart.grayskull.spimpl.repositories.mongo.AuditOutboxMongoRepository;
 import com.flipkart.grayskull.spi.repositories.AuditEntryRepository;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
@@ -44,6 +47,12 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
     private MysqlAuditFlushStore flushStore;
     @Autowired
     private AuditEntryRepository auditEntryRepository;
+
+    @Autowired
+    private AuditOutboxMongoRepository outboxRepository;
+
+    @Autowired
+    private AuditOutboxMapper outboxMapper;
 
     @Test
     void writeAudit_goesThroughOutbox_andRelayerCopiesItOnce() throws Exception {
@@ -86,11 +95,10 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
         String node = "it-node-" + UUID.randomUUID();
         String project = "mysql-flush-" + UUID.randomUUID();
         List<AuditEntry> batch = List.of(bufferedReadAudit(node, project, 1), bufferedReadAudit(node, project, 2));
-        assertThat(flushStore.lastFlushedId(node)).isZero();
+        assertThat(flushStore.lastCheckpointUpdate(node)).isEmpty();
 
         flushStore.commitBatch(node, batch, 2);
 
-        assertThat(flushStore.lastFlushedId(node)).isEqualTo(2);
         assertThat(flushStore.lastCheckpointUpdate(node)).isPresent();
         assertThat(rowsOf(project)).hasSize(2);
 
@@ -98,12 +106,42 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
         flushStore.commitBatch(node, batch, 2);
         assertThat(rowsOf(project)).hasSize(2);
 
-        // a smaller id arriving late must not move the checkpoint back
-        flushStore.commitBatch(node, List.of(bufferedReadAudit(node, project, 1)), 1);
-        assertThat(flushStore.lastFlushedId(node)).isEqualTo(2);
-
         flushStore.deleteCheckpoint(node);
-        assertThat(flushStore.lastFlushedId(node)).isZero();
+        assertThat(flushStore.lastCheckpointUpdate(node)).isEmpty();
+    }
+
+    @Test
+    void derbyFlush_rowMysqlRejects_isDroppedWithoutBlockingTheBatchOrTheCheckpoint() {
+        String node = "it-node-" + UUID.randomUUID();
+        String project = "mysql-flush-bad-" + UUID.randomUUID();
+        AuditEntry good1 = bufferedReadAudit(node, project, 1);
+        AuditEntry bad = bufferedReadAudit(node, project, 2);
+        bad.setUserId("u".repeat(300)); // user_id is VARCHAR(255); the auth provider does not limit it
+        AuditEntry good2 = bufferedReadAudit(node, project, 3);
+
+        flushStore.commitBatch(node, List.of(good1, bad, good2), 3);
+
+        assertThat(rowsOf(project)).extracting(AuditEntryRow::getAuditId)
+                .containsExactlyInAnyOrder(good1.getId(), good2.getId());
+        assertThat(flushStore.lastCheckpointUpdate(node)).isPresent();
+    }
+
+    @Test
+    void relayer_rowMysqlRejects_isIsolatedAndParked_whileHealthyRowsSync() {
+        String project = "mysql-relay-bad-" + UUID.randomUUID();
+        AuditEntry good = bufferedReadAudit("n", project, 1);
+        AuditEntry bad = bufferedReadAudit("n", project, 2);
+        bad.setUserId("u".repeat(300));
+        outboxRepository.insert(List.of(outboxMapper.toPendingEntry(bad), outboxMapper.toPendingEntry(good)));
+
+        for (int run = 0; run < 3; run++) { // maxRetries is 3 by default
+            relayer.tick();
+        }
+
+        assertThat(mongoTemplate.findById(good.getId(), AuditOutboxEntity.class).getSyncStatus()).isEqualTo(AuditSyncStatus.SYNCED);
+        AuditOutboxEntity parked = mongoTemplate.findById(bad.getId(), AuditOutboxEntity.class);
+        assertThat(parked.getSyncStatus()).isEqualTo(AuditSyncStatus.FAILED);
+        assertThat(rowsOf(project)).extracting(AuditEntryRow::getAuditId).containsExactly(good.getId());
     }
 
     @Test
@@ -164,7 +202,7 @@ class MysqlAuditStorageIntegrationTest extends BaseIntegrationTest {
     private static AuditEntry bufferedReadAudit(String node, String project, long derbyRowId) {
         Instant timestamp = Instant.now();
         Map<String, String> metadata = new HashMap<>();
-        metadata.put(AuditEventIds.LOG_ID_KEY, node + "." + derbyRowId + "." + timestamp);
+        metadata.put(AuditFlushStore.LOG_ID_KEY, node + "." + derbyRowId + "." + timestamp);
         return AuditEntry.builder().id(UUID.randomUUID().toString()).projectId(project).resourceType("SECRET").resourceName("s").action("READ_SECRET")
                 .userId("admin").timestamp(timestamp).metadata(metadata).build();
     }

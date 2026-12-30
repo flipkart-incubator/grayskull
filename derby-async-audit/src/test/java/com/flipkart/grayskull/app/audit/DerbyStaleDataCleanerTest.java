@@ -17,10 +17,11 @@ import static org.mockito.Mockito.*;
 class DerbyStaleDataCleanerTest {
 
     private final AuditFlushStore auditFlushStore = mock();
+    private final io.micrometer.core.instrument.simple.SimpleMeterRegistry meterRegistry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
 
     private final AuditProperties auditProperties = new AuditProperties();
 
-    private final DerbyStaleDataCleaner derbyStaleDataCleaner = new DerbyStaleDataCleaner(auditFlushStore, auditProperties);
+    private final DerbyStaleDataCleaner derbyStaleDataCleaner = new DerbyStaleDataCleaner(auditFlushStore, auditProperties, meterRegistry);
 
     private final String testNodeName = "test-node";
     private Path testDerbyFolder = null;
@@ -87,5 +88,26 @@ class DerbyStaleDataCleanerTest {
         verify(auditFlushStore).deleteCheckpoint(testNodeName);
         assertFalse(Files.exists(testDerbyFolder));
 
+    }
+
+    @Test
+    void cleanStaleData_WhenTheAuditStoreIsDown_SkipsTheCheckAndKeepsTheBuffer() throws IOException {
+        when(auditFlushStore.lastCheckpointUpdate(testNodeName)).thenThrow(new RuntimeException("MySQL unreachable"));
+
+        derbyStaleDataCleaner.cleanStaleData();
+
+        assertTrue(Files.exists(testDerbyFolder));
+        assertEquals(1, meterRegistry.counter("audit-log-error", "action", "stale-check", "exception", "RuntimeException").count());
+    }
+
+    @Test
+    void cleanStaleData_WhenTheCheckpointCannotBeDeleted_KeepsTheBuffer() throws IOException {
+        when(auditFlushStore.lastCheckpointUpdate(testNodeName)).thenReturn(Optional.of(Instant.now().minus(testStalenessDuration.multipliedBy(2))));
+        doThrow(new RuntimeException("MySQL unreachable")).when(auditFlushStore).deleteCheckpoint(testNodeName);
+
+        derbyStaleDataCleaner.cleanStaleData();
+
+        // deleting the buffer while the stale checkpoint stays would let the next start delete newer entries too
+        assertTrue(Files.exists(testDerbyFolder));
     }
 }

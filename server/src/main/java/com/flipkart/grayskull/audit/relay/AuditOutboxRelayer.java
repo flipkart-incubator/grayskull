@@ -2,22 +2,19 @@ package com.flipkart.grayskull.audit.relay;
 
 import com.flipkart.grayskull.audit.mysql.MysqlAuditStore;
 import com.flipkart.grayskull.entities.AuditOutboxEntity;
+import com.flipkart.grayskull.spi.models.AuditEntry;
 import com.flipkart.grayskull.spimpl.repositories.mongo.AuditOutboxMongoRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
-import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.dao.TransientDataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.TransactionException;
 
-import java.sql.SQLRecoverableException;
-import java.sql.SQLTransientException;
 import java.time.Instant;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
@@ -30,7 +27,7 @@ import java.util.Set;
  * between the commit and the SYNCED update only re-sends the batch, and the insert skips rows that already exist.
  * <p>
  * If a batch fails for another reason, one bad row would roll back the whole batch and, being the oldest, block every
- * run. The batch is then retried row by row. A row that fails alone gets its retryCount and lastError updated and is
+ * run. {@link MysqlAuditStore#insertIsolatingBadRows} then retries it row by row. A row that fails alone gets its retryCount and lastError updated and is
  * left out for the rest of this run, so it is retried once per run; the healthy rows keep draining. After
  * {@code maxRetries} failed runs it is parked as FAILED (counted in {@code audit.relayer.parked}).
  */
@@ -47,7 +44,7 @@ public class AuditOutboxRelayer {
     private final MeterRegistry meterRegistry;
 
     @Scheduled(cron = "${grayskull.audit.relayer.cron:0 * * * * *}")
-    @SchedulerLock(name = JOB_NAME, lockAtMostFor = "PT6M", lockAtLeastFor = "${grayskull.audit.relayer.lock-at-least-for:PT30S}")
+    @SchedulerLock(name = JOB_NAME, lockAtMostFor = "${grayskull.audit.relayer.lock-at-most-for:PT6M}", lockAtLeastFor = "${grayskull.audit.relayer.lock-at-least-for:PT30S}")
     public void tick() {
         if (!properties.isEnabled()) {
             log.debug("Audit outbox relayer is disabled");
@@ -97,36 +94,21 @@ public class AuditOutboxRelayer {
     }
 
     /**
-     * Inserts the batch in one transaction; if that fails for a non-transient reason, retries the rows one by one and
-     * records a failed attempt for the ones that still fail.
+     * Inserts the batch (the store isolates a bad row from the healthy ones) and records a failed attempt for the rows
+     * the store rejected.
      *
      * @return ids of the entries now stored in MySQL
      */
     private List<String> insertIsolatingBadRows(List<AuditOutboxEntity> batch, Set<String> failedThisRun) {
-        try {
-            auditStore.insertMissing(batch);
-            return batch.stream().map(AuditOutboxEntity::getId).toList();
-        } catch (RuntimeException e) {
-            if (isTransient(e)) {
-                throw e;
-            }
-            log.warn("Audit outbox batch of {} failed to insert; retrying row by row to isolate the bad row", batch.size(), e);
+        MysqlAuditStore.InsertResult result = auditStore.insertIsolatingBadRows(batch);
+        Set<AuditEntry> rejected = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (MysqlAuditStore.RejectedEntry r : result.rejected()) {
+            rejected.add(r.entry());
+            AuditOutboxEntity entry = (AuditOutboxEntity) r.entry();
+            recordFailure(entry, r.cause());
+            failedThisRun.add(entry.getId());
         }
-        List<String> stored = new ArrayList<>();
-        for (AuditOutboxEntity entry : batch) {
-            try {
-                auditStore.insertMissing(List.of(entry));
-                stored.add(entry.getId());
-            } catch (RuntimeException e) {
-                if (isTransient(e)) {
-                    // stored so far is re-sent next run and skipped as duplicates
-                    throw e;
-                }
-                recordFailure(entry, e);
-                failedThisRun.add(entry.getId());
-            }
-        }
-        return stored;
+        return batch.stream().filter(entry -> !rejected.contains(entry)).map(AuditOutboxEntity::getId).toList();
     }
 
     private void recordFailure(AuditOutboxEntity entry, RuntimeException e) {
@@ -140,17 +122,6 @@ public class AuditOutboxRelayer {
         } else {
             log.warn("Audit outbox entry {} cannot be stored (attempt {} of {}); retried in the next run", entry.getId(), attempts, properties.getMaxRetries(), e);
         }
-    }
-
-    /** MySQL being unavailable or busy says nothing about the row; the run stops and the rows stay PENDING. */
-    private static boolean isTransient(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof TransientDataAccessException || t instanceof DataAccessResourceFailureException
-                    || t instanceof TransactionException || t instanceof SQLTransientException || t instanceof SQLRecoverableException) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void purgeOldSynced() {

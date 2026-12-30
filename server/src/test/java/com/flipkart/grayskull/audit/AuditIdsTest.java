@@ -1,9 +1,13 @@
 package com.flipkart.grayskull.audit;
 
+import com.flipkart.grayskull.spi.AuditFlushStore;
+import com.flipkart.grayskull.spi.models.AuditEntry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -33,5 +37,24 @@ class AuditIdsTest {
     @Test
     void outsideARequest_returnsRandomIds() {
         assertThat(AuditIds.current()).isNotEqualTo(AuditIds.current());
+    }
+
+    @Test
+    void stored_isTheEntryIdWhenItIsAUuid() {
+        UUID auditId = UUID.randomUUID();
+
+        assertThat(AuditIds.stored(AuditEntry.builder().id(auditId.toString()).build())).isEqualTo(auditId.toString());
+    }
+
+    @Test
+    void stored_hashesOtherIds_andFallsBackToTheDerbyLogId() {
+        AuditEntry objectIdEntry = AuditEntry.builder().id("6ad07ae2b00167a9daf53c44").build();
+        AuditEntry bufferedWithoutId = AuditEntry.builder().metadata(Map.of(AuditFlushStore.LOG_ID_KEY, "node.5.2026-10-01T00:00:00Z")).build();
+
+        assertThat(AuditIds.stored(objectIdEntry))
+                .isEqualTo(UUID.nameUUIDFromBytes("6ad07ae2b00167a9daf53c44".getBytes(StandardCharsets.UTF_8)).toString());
+        assertThat(AuditIds.stored(bufferedWithoutId))
+                .isEqualTo(UUID.nameUUIDFromBytes("node.5.2026-10-01T00:00:00Z".getBytes(StandardCharsets.UTF_8)).toString());
+        assertThat(AuditIds.stored(AuditEntry.builder().build())).isNotNull();
     }
 }

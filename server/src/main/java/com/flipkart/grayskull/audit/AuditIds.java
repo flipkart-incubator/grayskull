@@ -1,5 +1,7 @@
 package com.flipkart.grayskull.audit;
 
+import com.flipkart.grayskull.spi.AuditFlushStore;
+import com.flipkart.grayskull.spi.models.AuditEntry;
 import lombok.experimental.UtilityClass;
 import org.slf4j.MDC;
 
@@ -30,7 +32,31 @@ public class AuditIds {
      */
     public static String forSecret(String projectId, String secretName) {
         // project ids cannot contain ':', so different (project, secret) pairs never give the same key
-        String key = current() + ':' + projectId + ':' + secretName;
+        return hashed(current() + ':' + projectId + ':' + secretName);
+    }
+
+    /**
+     * Stored audit id (a UUID string): the audit's own id when that is a UUID. Other ids (MongoDB ObjectIds of older
+     * entries or of a backfill) and entries buffered by Derby before they had an id (their log id) are hashed into a
+     * stable UUID. Entries with neither are written once, so a random id is enough.
+     */
+    public static String stored(AuditEntry entry) {
+        String id = entry.getId() != null ? entry.getId() : logId(entry);
+        if (id == null) {
+            return UUID.randomUUID().toString();
+        }
+        try {
+            return UUID.fromString(id).toString();
+        } catch (IllegalArgumentException notAUuid) {
+            return hashed(id);
+        }
+    }
+
+    private static String hashed(String key) {
         return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    private static String logId(AuditEntry entry) {
+        return entry.getMetadata() == null ? null : entry.getMetadata().get(AuditFlushStore.LOG_ID_KEY);
     }
 }

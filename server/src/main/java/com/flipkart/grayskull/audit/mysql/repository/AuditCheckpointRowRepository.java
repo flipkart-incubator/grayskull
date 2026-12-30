@@ -11,12 +11,13 @@ import java.time.Instant;
 public interface AuditCheckpointRowRepository extends JpaRepository<AuditCheckpointRow, String> {
 
     /**
-     * Creates the checkpoint or moves it forward, atomically. It never moves back (GREATEST), so a smaller
-     * {@code lastLogId} arriving late cannot regress it, and two first commits of the same node cannot collide on the key.
+     * Creates the checkpoint or refreshes it, atomically, so two first commits of the same node cannot collide on the
+     * key. The checkpoint is a heartbeat: the node's buffer numbers its rows from 1 again after a restart, so
+     * {@code lastLogId} is the position of the latest flush, not a high-water mark.
      */
     @Modifying
     @Query(value = "INSERT INTO audit_checkpoint (name, last_log_id, updated_at) VALUES (:name, :lastLogId, :updatedAt) "
-            + "ON DUPLICATE KEY UPDATE last_log_id = GREATEST(COALESCE(last_log_id, 0), VALUES(last_log_id)), updated_at = VALUES(updated_at)",
+            + "ON DUPLICATE KEY UPDATE last_log_id = VALUES(last_log_id), updated_at = VALUES(updated_at)",
             nativeQuery = true)
     void advance(@Param("name") String name, @Param("lastLogId") long lastLogId, @Param("updatedAt") Instant updatedAt);
 }
