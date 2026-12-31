@@ -3,23 +3,29 @@ package com.flipkart.grayskull.controllers;
 import com.flipkart.grayskull.BaseIntegrationTest;
 import com.flipkart.grayskull.audit.AuditAction;
 import com.flipkart.grayskull.audit.UserType;
+import com.flipkart.grayskull.audit.relay.AuditOutboxRelayer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
 import static com.flipkart.grayskull.controllers.GrayskullUserRequestPostProcessor.user;
 import static org.hamcrest.Matchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
  * Integration tests for AuditController.
  * These tests cover the full application lifecycle including web layer, service layer,
- * and database interactions using a real, ephemeral MongoDB database via Testcontainers.
+ * and database interactions using real, ephemeral MongoDB and MySQL databases via Testcontainers.
+ * Write audits reach MySQL through the outbox, so every secret write here is followed by a relayer run.
  */
 @DisplayName("AuditController Integration Tests")
 class AuditControllerIntegrationTest extends BaseIntegrationTest {
@@ -28,6 +34,65 @@ class AuditControllerIntegrationTest extends BaseIntegrationTest {
     private static final String SERVICE_USER = "service:automated-task";
     private static final String HUMAN_USER = "human:john.doe";
     private static final String TEST_PROJECT = "audit-test-project";
+
+    @Autowired
+    private AuditOutboxRelayer relayer;
+
+    @Override
+    protected ResultActions performCreateSecret(String projectId, String secretName, String publicPart, String secretValue, String username) throws Exception {
+        ResultActions result = super.performCreateSecret(projectId, secretName, publicPart, secretValue, username);
+        relayer.tick();
+        return result;
+    }
+
+    @Override
+    protected ResultActions performUpgradeSecret(String projectId, String secretName, String newSecretValue, String username) throws Exception {
+        ResultActions result = super.performUpgradeSecret(projectId, secretName, newSecretValue, username);
+        relayer.tick();
+        return result;
+    }
+
+    @Nested
+    @DisplayName("Rollback, reactivate and delete audits")
+    class LifecycleAuditTests {
+
+        @Test
+        @DisplayName("Should audit rollback, delete and reactivate, each with its own audit id")
+        void shouldAuditRollbackDeleteAndReactivate() throws Exception {
+            final String projectId = "project-lifecycle-audits";
+            final String secretName = "lifecycle-secret";
+
+            performCreateSecret(projectId, secretName, "v1", ADMIN_USER).andExpect(status().isOk());
+            performUpgradeSecret(projectId, secretName, "v2", ADMIN_USER).andExpect(status().isOk());
+            mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/rollback", projectId, secretName)
+                            .with(user(ADMIN_USER))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"targetVersion\":1}"))
+                    .andExpect(status().isOk());
+            mockMvc.perform(delete("/v1/projects/{projectId}/secrets/{secretName}", projectId, secretName)
+                            .with(user(ADMIN_USER)))
+                    .andExpect(status().isOk());
+            mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/reactivate", projectId, secretName)
+                            .with(user(ADMIN_USER)))
+                    .andExpect(status().isOk());
+            relayer.tick(); // the write operations above were not followed by a relayer run
+
+            for (AuditAction action : new AuditAction[]{AuditAction.CREATE_SECRET, AuditAction.UPGRADE_SECRET_DATA,
+                    AuditAction.ROLLBACK_SECRET_DATA, AuditAction.DELETE_SECRET, AuditAction.REACTIVATE_SECRET}) {
+                mockMvc.perform(get("/v1/audit/projects/{projectId}", projectId)
+                                .with(user(ADMIN_USER))
+                                .param("action", action.name()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.total", is(1)))
+                        .andExpect(jsonPath("$.data.entries[0].resourceName", is(secretName)));
+            }
+            // one audit per operation; the unique audit_id column would reject a repeated id
+            mockMvc.perform(get("/v1/audit/projects/{projectId}", projectId).with(user(ADMIN_USER)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total", is(5)))
+                    .andExpect(jsonPath("$.data.entries[*].id", hasSize(5)));
+        }
+    }
 
     @Nested
     @DisplayName("Project-Specific Audit Tests")
@@ -219,17 +284,22 @@ class AuditControllerIntegrationTest extends BaseIntegrationTest {
         }
 
         @Test
-        @DisplayName("Should reject queries older than maximum allowed age")
-        void shouldRejectOldTimestampQueries() throws Exception {
+        @DisplayName("Should allow queries older than six months")
+        void shouldAllowOldTimestampQueries() throws Exception {
             final String projectId = "project-old-query";
+            final String secretName = "old-query-secret";
 
-            // Try to query with a timestamp older than 180 days (default max age)
-            String oldTimestamp = Instant.now().minus(200, ChronoUnit.DAYS).toString();
+            performCreateSecret(projectId, secretName, "value", ADMIN_USER).andExpect(status().isOk());
+
+            // there is no maximum query age any more
+            String oldTimestamp = Instant.now().minus(400, ChronoUnit.DAYS).toString();
 
             mockMvc.perform(get("/v1/audit/projects/{projectId}", projectId)
                             .with(user(ADMIN_USER))
                             .param("afterTimestamp", oldTimestamp))
-                    .andExpect(status().is4xxClientError());
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.entries", hasSize(1)))
+                    .andExpect(jsonPath("$.data.total", is(1)));
         }
 
         @Test

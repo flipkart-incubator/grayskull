@@ -2,7 +2,8 @@ package com.flipkart.grayskull.controllers;
 
 import com.flipkart.grayskull.audit.AuditAction;
 import com.flipkart.grayskull.audit.AuditConstants;
-import com.flipkart.grayskull.spi.AuditMetadataEnhancer;
+import com.flipkart.grayskull.audit.ReadAuditLogger;
+import org.springframework.mock.web.MockHttpServletRequest;
 import com.flipkart.grayskull.audit.utils.RequestUtils;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
 import com.flipkart.grayskull.models.dto.response.SecretDataResponse;
@@ -17,7 +18,6 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
-import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
 
@@ -38,13 +38,12 @@ class SecretControllerTest {
 
     private final RequestUtils requestUtils = mock(RequestUtils.class);
     private final List<MetadataValidator> plugins = new ArrayList<>();
-    private final List<AuditMetadataEnhancer> auditMetadataEnhancers = new ArrayList<>();
 
     private SecretController secretController;
 
     @BeforeEach
     void setUp() {
-        secretController = new SecretController(secretService, asyncAuditLogger, requestUtils, plugins, auditMetadataEnhancers);
+        secretController = new SecretController(secretService, new ReadAuditLogger(asyncAuditLogger, requestUtils), plugins);
         SecurityContextHolder.setContext(new SecurityContextImpl(new GrayskullAuthentication("user", "actor-name")));
     }
 
@@ -60,13 +59,12 @@ class SecretControllerTest {
         // Arrange
         SecretDataResponse expectedResponse = SecretDataResponse.builder().publicPart(publicPart).dataVersion(5).build();
         Map<String, String> expectedIps = Map.of("Remote-Conn-Addr", "ip1");
-        MockHttpServletRequest request = new MockHttpServletRequest();
 
         when(secretService.readSecretValue(PROJECT_ID, SECRET_NAME)).thenReturn(expectedResponse);
         when(requestUtils.getRemoteIPs()).thenReturn(expectedIps);
 
         // Act
-        var result = secretController.readSecretValue(PROJECT_ID, SECRET_NAME, request);
+        var result = secretController.readSecretValue(PROJECT_ID, SECRET_NAME, new MockHttpServletRequest());
 
         // Assert
         assertThat(result.getData()).isEqualTo(expectedResponse);
@@ -76,9 +74,10 @@ class SecretControllerTest {
         verify(asyncAuditLogger).log(auditEntryArgumentCaptor.capture());
         Map<String, String> expectedAuditMetadata = new HashMap<>();
         expectedAuditMetadata.put("publicPart", publicPart);
+        assertThat(UUID.fromString(auditEntryArgumentCaptor.getValue().getId())).isNotNull();
         assertThat(auditEntryArgumentCaptor.getValue())
                 .usingRecursiveComparison()
-                .ignoringFields("timestamp")
+                .ignoringFields("timestamp", "id")
                 .isEqualTo(new AuditEntry(null, PROJECT_ID, AuditConstants.RESOURCE_TYPE_SECRET, SECRET_NAME, 5, AuditAction.READ_SECRET.name(), "user", "actor-name", expectedIps, null, expectedAuditMetadata));
     }
 
@@ -89,13 +88,12 @@ class SecretControllerTest {
         // Arrange
         SecretDataVersionResponse expectedResponse = SecretDataVersionResponse.builder().publicPart(publicPart).dataVersion(5).build();
         Map<String, String> expectedIps = Map.of("Remote-Conn-Addr", "ip1");
-        MockHttpServletRequest request = new MockHttpServletRequest();
 
         when(secretService.getSecretDataVersion(PROJECT_ID, SECRET_NAME, 5, Optional.empty())).thenReturn(expectedResponse);
         when(requestUtils.getRemoteIPs()).thenReturn(expectedIps);
 
         // Act
-        var result = secretController.getSecretDataVersion(PROJECT_ID, SECRET_NAME, 5, Optional.empty(), request);
+        var result = secretController.getSecretDataVersion(PROJECT_ID, SECRET_NAME, 5, Optional.empty(), new MockHttpServletRequest());
 
         // Assert
         assertThat(result.getData()).isEqualTo(expectedResponse);
@@ -105,9 +103,10 @@ class SecretControllerTest {
         verify(asyncAuditLogger).log(auditEntryArgumentCaptor.capture());
         Map<String, String> expectedMetadata = new HashMap<>();
         expectedMetadata.put("publicPart", publicPart);
+        assertThat(UUID.fromString(auditEntryArgumentCaptor.getValue().getId())).isNotNull();
         assertThat(auditEntryArgumentCaptor.getValue())
                 .usingRecursiveComparison()
-                .ignoringFields("timestamp")
+                .ignoringFields("timestamp", "id")
                 .isEqualTo(new AuditEntry(null, PROJECT_ID, AuditConstants.RESOURCE_TYPE_SECRET, SECRET_NAME, 5, AuditAction.READ_SECRET_VERSION.name(), "user", "actor-name", expectedIps, null, expectedMetadata));
     }
 

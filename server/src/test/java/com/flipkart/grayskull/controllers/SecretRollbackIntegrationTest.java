@@ -2,8 +2,9 @@ package com.flipkart.grayskull.controllers;
 
 import com.flipkart.grayskull.BaseIntegrationTest;
 import com.flipkart.grayskull.audit.AuditAction;
-import com.flipkart.grayskull.entities.AuditEntryEntity;
-import com.flipkart.grayskull.spimpl.repositories.mongo.AuditEntryMongoRepository;
+import com.flipkart.grayskull.audit.mysql.entity.AuditEntryRow;
+import com.flipkart.grayskull.audit.mysql.repository.AuditEntryRowRepository;
+import com.flipkart.grayskull.audit.relay.AuditOutboxRelayer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -23,7 +24,10 @@ class SecretRollbackIntegrationTest extends BaseIntegrationTest {
     private static final String TEST_PROJECT = "test-project";
 
     @Autowired
-    private AuditEntryMongoRepository auditEntryMongoRepository;
+    private AuditEntryRowRepository auditEntryRowRepository;
+
+    @Autowired
+    private AuditOutboxRelayer relayer;
 
     private ResultActions performRollback(String projectId, String secretName, String body, String username) throws Exception {
         return mockMvc.perform(post("/v1/projects/{projectId}/secrets/{secretName}/rollback", projectId, secretName)
@@ -77,7 +81,9 @@ class SecretRollbackIntegrationTest extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.dataVersion").value(4));
 
-        AuditEntryEntity audit = auditEntryMongoRepository.findAll().stream()
+        // write audits reach MySQL through the outbox relayer
+        relayer.tick();
+        AuditEntryRow audit = auditEntryRowRepository.findAll().stream()
                 .filter(e -> AuditAction.ROLLBACK_SECRET_DATA.name().equals(e.getAction()))
                 .filter(e -> projectId.equals(e.getProjectId()))
                 .findFirst().orElseThrow();

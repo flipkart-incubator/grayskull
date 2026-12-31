@@ -1,22 +1,18 @@
 package com.flipkart.grayskull.controllers;
 
 import com.flipkart.grayskull.audit.AuditAction;
-import com.flipkart.grayskull.audit.AuditConstants;
-import com.flipkart.grayskull.spi.AuditMetadataEnhancer;
-import com.flipkart.grayskull.audit.utils.RequestUtils;
+import com.flipkart.grayskull.audit.AuditIds;
+import com.flipkart.grayskull.audit.ReadAuditLogger;
 import com.flipkart.grayskull.models.dto.request.CreateSecretRequest;
 import com.flipkart.grayskull.models.dto.request.RollbackSecretRequest;
 import com.flipkart.grayskull.models.dto.request.UpdateProviderMetaRequest;
 import com.flipkart.grayskull.models.dto.request.UpgradeSecretDataRequest;
 import com.flipkart.grayskull.models.dto.response.*;
+import jakarta.servlet.http.HttpServletRequest;
 import com.flipkart.grayskull.spi.MetadataValidator;
-import com.flipkart.grayskull.spi.authn.GrayskullAuthentication;
-import com.flipkart.grayskull.spi.models.AuditEntry;
 import com.flipkart.grayskull.spi.models.enums.LifecycleState;
 import com.flipkart.grayskull.service.interfaces.SecretService;
-import com.flipkart.grayskull.spi.AsyncAuditLogger;
 import io.swagger.v3.oas.annotations.Operation;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -24,7 +20,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -37,10 +32,8 @@ import java.util.*;
 public class SecretController {
 
     private final SecretService secretService;
-    private final AsyncAuditLogger asyncAuditLogger;
-    private final RequestUtils requestUtils;
+    private final ReadAuditLogger readAuditLogger;
     private final List<MetadataValidator> metadataValidators;
-    private final List<AuditMetadataEnhancer> auditMetadataEnhancers;
 
     @Operation(summary = "Lists secrets for a given project with pagination. Always returns the latest version of the secret.")
     @GetMapping
@@ -83,26 +76,7 @@ public class SecretController {
             @PathVariable("secretName") @NotBlank @Size(max = 255) String secretName,
             HttpServletRequest request) {
         SecretDataResponse response = secretService.readSecretValue(projectId, secretName);
-        Map<String, String> auditMetadata = new HashMap<>();
-        auditMetadataEnhancers.stream()
-                .map(enhancer -> enhancer.getAdditionalMetadata(request))
-                .filter(Objects::nonNull)
-                .forEach(auditMetadata::putAll);
-        auditMetadata.put("publicPart", response.getPublicPart());
-        GrayskullAuthentication authentication = (GrayskullAuthentication) SecurityContextHolder.getContext().getAuthentication();
-        String actorName = authentication.getActor();
-        String userId = authentication.getName();
-        AuditEntry auditEntry = AuditEntry.builder()
-                .projectId(projectId)
-                .resourceType(AuditConstants.RESOURCE_TYPE_SECRET)
-                .resourceName(secretName)
-                .resourceVersion(response.getDataVersion())
-                .action(AuditAction.READ_SECRET.name())
-                .userId(userId)
-                .actorId(actorName)
-                .ips(requestUtils.getRemoteIPs())
-                .metadata(auditMetadata).build();
-        asyncAuditLogger.log(auditEntry);
+        readAuditLogger.log(AuditIds.current(), AuditAction.READ_SECRET, projectId, secretName, response.getDataVersion(), response.getPublicPart());
         return ResponseTemplate.success(response, "Successfully read secret value.");
     }
 
@@ -174,26 +148,7 @@ public class SecretController {
             @RequestParam(name = "state", required = false) Optional<LifecycleState> state,
             HttpServletRequest request) {
         SecretDataVersionResponse response = secretService.getSecretDataVersion(projectId, secretName, version, state);
-        Map<String, String> auditMetadata = new HashMap<>();
-        auditMetadataEnhancers.stream()
-                .map(enhancer -> enhancer.getAdditionalMetadata(request))
-                .filter(Objects::nonNull)
-                .forEach(auditMetadata::putAll);
-        auditMetadata.put("publicPart", response.getPublicPart());
-        GrayskullAuthentication authentication = (GrayskullAuthentication) SecurityContextHolder.getContext().getAuthentication();
-        String actorName = authentication.getActor();
-        String userId = authentication.getName();
-        AuditEntry auditEntry = AuditEntry.builder()
-                .projectId(projectId)
-                .resourceType(AuditConstants.RESOURCE_TYPE_SECRET)
-                .resourceName(secretName)
-                .resourceVersion(response.getDataVersion())
-                .action(AuditAction.READ_SECRET_VERSION.name())
-                .userId(userId)
-                .actorId(actorName)
-                .ips(requestUtils.getRemoteIPs())
-                .metadata(auditMetadata).build();
-        asyncAuditLogger.log(auditEntry);
+        readAuditLogger.log(AuditIds.current(), AuditAction.READ_SECRET_VERSION, projectId, secretName, response.getDataVersion(), response.getPublicPart());
         return ResponseTemplate.success(response, "Successfully retrieved secret version.");
     }
 }

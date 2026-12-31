@@ -16,5 +16,10 @@ public enum UserType {
     /**
      * Filter for human users
      */
-    HUMAN
+    HUMAN,
+
+    /**
+     * Filter for users that match neither the service nor the human prefix
+     */
+    OTHER
 }
